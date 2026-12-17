@@ -337,6 +337,8 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState<{ uid: string; text: string } | null>(null);
+  /** Containers whose contents are shown (Bag of Holding, Haversack, Portable Hole). */
+  const [shownIn, setShownIn] = useState<string[]>([]);
   const coinCount = COINS.reduce((n, k) => n + data.coins[k], 0);
   const weight = carriedWeight(content, data.inventory, coinCount);
   const setInv = (fn: (inv: CharacterData["inventory"]) => CharacterData["inventory"]) => edit?.set((c) => ({ ...c, inventory: fn(c.inventory) }));
@@ -356,7 +358,8 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
   });
   // each container is followed by what's inside it
   const top = data.inventory.filter((i) => !i.inside || !data.inventory.some((c) => c.uid === i.inside));
-  const rows = top.flatMap((i) => [{ i, inner: false }, ...data.inventory.filter((x) => x.inside === i.uid).map((x) => ({ i: x, inner: true }))])
+  const inside = (uid: string) => data.inventory.filter((x) => x.inside === uid);
+  const rows = top.flatMap((i) => [{ i, inner: false }, ...(shownIn.includes(i.uid) || query ? inside(i.uid).map((x) => ({ i: x, inner: true })) : [])])
     .filter(({ i }) => matchesItem(i, query, content));
 
   return (
@@ -388,6 +391,19 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
                   {detail && <span className="ml-2 text-xs text-subtle">{detail}</span>}
                   {i.equipped && <Badge tone="green">{mv && !it ? "Worn" : "Equipped"}</Badge>}
                   {i.attuned && <Badge tone="sky">Attuned</Badge>}
+                  {inner && <span className="ml-2 text-xs text-violet-700 dark:text-violet-300">in {magicItemView(content, data.inventory.find((c) => c.uid === i.inside)!)?.name}</span>}
+                  {cont && (
+                    <span className="mt-1 flex flex-wrap items-center gap-2">
+                      <button type="button" aria-expanded={shownIn.includes(i.uid)} className="rounded-md border border-violet-400/60 px-2 py-0.5 text-xs font-medium text-violet-700 hover:bg-raised dark:text-violet-300"
+                        onClick={() => setShownIn((s) => (s.includes(i.uid) ? s.filter((x) => x !== i.uid) : [...s, i.uid]))}>
+                        {shownIn.includes(i.uid) ? "▾" : "▸"} Contents ({inside(i.uid).length})
+                      </button>
+                      {edit && shownIn.includes(i.uid) && inside(i.uid).length > 0 && (
+                        <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.map((x) => (x.inside === i.uid ? { ...x, inside: undefined } : x)))}>Take everything out</Button>
+                      )}
+                      {shownIn.includes(i.uid) && inside(i.uid).length === 0 && <span className="text-xs text-subtle">Empty. Use "Put in {label}" on an item to store it here.</span>}
+                    </span>
+                  )}
                   {cont && (
                     <span className={`block text-xs ${cont.capacityLb && (weight.contents[i.uid] ?? 0) > cont.capacityLb ? "text-red-700 dark:text-red-300" : "text-subtle"}`}>
                       Holds {weight.contents[i.uid] ?? 0}{cont.capacityLb ? ` / ${cont.capacityLb}` : ""} lb.; contents don't count toward what you carry
@@ -440,7 +456,7 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
                 {edit && !cont && !i.equipped && (i.inside ? (
                   <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, inside: undefined } : x)))}>Take out</Button>
                 ) : containers.map((c) => (
-                  <Button key={c.uid} variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, inside: c.uid } : x)))}>Put in {magicItemView(content, c)?.name}</Button>
+                  <Button key={c.uid} variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => { setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, inside: c.uid } : x))); setShownIn((v) => (v.includes(c.uid) ? v : [...v, c.uid])); }}>Put in {magicItemView(content, c)?.name}</Button>
                 )))}
                 {edit && <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.filter((x) => x.uid !== i.uid).map((x) => (x.inside === i.uid ? { ...x, inside: undefined } : x)))}>Remove</Button>}
               </li>
