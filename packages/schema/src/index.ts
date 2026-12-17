@@ -1,0 +1,34 @@
+import { z } from "zod";
+import {
+  Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, Monster, OptionalFeature, RollTable, Race, Spell, SpellListAddition,
+  Subclass, Subrace,
+} from "./entities.ts";
+
+export * from "./common.ts";
+export * from "./effects.ts";
+export * from "./entities.ts";
+export * from "./formula.ts";
+
+/** One content file per entity kind per book, e.g. data/content/phb/races.json */
+export const COLLECTIONS = {
+  races: Race,
+  subraces: Subrace,
+  classes: Class,
+  subclasses: Subclass,
+  "class-feature-additions": ClassFeatureAddition,
+  "optional-features": OptionalFeature,
+  backgrounds: Background,
+  feats: Feat,
+  spells: Spell,
+  "spell-list-additions": SpellListAddition,
+  items: Item,
+  "magic-items": MagicItem,
+  monsters: Monster,
+  tables: RollTable,
+} as const;
+
+export type CollectionName = keyof typeof COLLECTIONS;
+
+export function collectionFile<K extends CollectionName>(name: K) {
+  return z.array(COLLECTIONS[name]);
+}

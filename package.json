@@ -1,0 +1,14 @@
+{
+  "name": "dnd-app",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "tsc -b packages/schema packages/web",
+    "dev": "npm run dev -w @dnd/web",
+    "build": "npm run build -w @dnd/web"
+  }
+}
