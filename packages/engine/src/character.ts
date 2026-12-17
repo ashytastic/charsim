@@ -18,6 +18,10 @@ export type InventoryItem = {
   variant?: string;
   /** Attuned (DMG p. 136–138): at most 3 items. Items that need attunement do nothing without it. */
   attuned?: boolean;
+  /** Stored inside this inventory entry (uid of a container such as a Bag of Holding). */
+  inside?: string;
+  /** Charges spent (wands, staffs…); the item's maximum comes from its data. */
+  chargesUsed?: number;
 };
 
 /** A hand-made attack (spell attack, improvised weapon, natural weapon not in the inventory…). */

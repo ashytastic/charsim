@@ -25,7 +25,7 @@ export default function CampaignSettings() {
   const qc = useQueryClient();
   const profile = useProfile();
   const mine = useMyCampaigns();
-  const books = useAvailableBooks().filter((b) => !["DMG", "MM"].includes(b));
+  const books = useAvailableBooks().filter((b) => !["DMG", "MM"].includes(b.toUpperCase()));
   const campaign = useQuery({ queryKey: ["campaign", id], queryFn: async () => must(await supabase.from("campaigns").select("*").eq("id", id).single()) });
   const [s, setS] = useState<Settings | null>(null);
   const [saved, setSaved] = useState(false);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Content } from "./content.ts";
+import { Content, baseCandidates, carriedWeight } from "./content.ts";
 import { emptyCharacter, type CharacterData } from "./character.ts";
 import { derive } from "./derive.ts";
 import { spellOptions } from "./spells.ts";
@@ -209,5 +209,41 @@ describe.skipIf(!hasContent)("magic items (DMG p. 136–138)", () => {
   it("more than 3 attuned items is flagged", () => {
     const four = ["cloak-of-protection", "gauntlets-of-ogre-power", "cloak-of-protection", "cloak-of-protection"].map((m, i) => ({ uid: `a${i}`, magic: m, qty: 1, attuned: true }));
     expect(fighter(four).issues.some((x) => /limit is 3/.test(x))).toBe(true);
+  });
+});
+
+describe.skipIf(!hasContent)("containers (DMG p. 153)", () => {
+  const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
+  it("Bag of Holding weighs 15 lb. and its contents count for nothing", () => {
+    const inv = [
+      { uid: "bag", magic: "bag-of-holding", qty: 1 },
+      { uid: "rope", item: "hempen-rope", qty: 2, inside: "bag" },
+      { uid: "rations", item: "rations", qty: 5 },
+    ];
+    const rope = content.items.get("hempen-rope")!.weightLb!, ration = content.items.get("rations")!.weightLb!;
+    const w = carriedWeight(content, inv, 0);
+    expect(w.total).toBe(15 + 5 * ration);
+    expect(w.contents.bag).toBe(2 * rope);
+  });
+});
+
+describe.skipIf(!hasContent)("what a magic weapon or armor can be", () => {
+  const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
+  const names = (id: string) => baseCandidates(content.magicItems.get(id)!, content).map((i) => i.name);
+  it("reads the printed parenthetical", () => {
+    expect(names("arrow-of-slaying")).toEqual(["Arrow"]);
+    expect(names("vorpal-sword")).toEqual(expect.arrayContaining(["Greatsword", "Longsword", "Scimitar"]));
+    expect(names("vorpal-sword")).not.toEqual(expect.arrayContaining(["Rapier"]));
+    expect(names("vorpal-sword")).not.toContain("Shortsword");
+    expect(names("giant-slayer")).toEqual(expect.arrayContaining(["Battleaxe", "Greataxe", "Handaxe", "Longsword", "Rapier"]));
+    expect(names("sun-blade")).toEqual(["Longsword"]);
+    expect(names("glamoured-studded-leather")).toEqual(["Studded leather"]);
+    expect(names("hunters-coat")).toEqual(["Leather"]);
+    expect(names("mithral-armor")).not.toContain("Hide");
+    expect(names("mithral-armor")).toContain("Plate");
+    expect(names("shield-plus")).toEqual(["Shield"]);
+  });
+  it("every magic weapon and armor can be at least one item", () => {
+    for (const mi of content.magicItems.values()) if (mi.type === "weapon" || mi.type === "armor") expect(baseCandidates(mi, content).length, mi.id).toBeGreaterThan(0);
   });
 });

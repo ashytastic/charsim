@@ -32,6 +32,68 @@ export function magicItemView(content: Content, inv: { magic?: string; variant?:
   };
 }
 
+/** Weight of one inventory entry (all of its quantity), in lb.: printed magic item weight, else the base item's. */
+export function entryWeight(content: Content, inv: { item?: string; magic?: string; qty: number }): number {
+  const mi = inv.magic ? content.magicItems.get(inv.magic) : undefined;
+  const each = mi?.weightLb ?? (inv.item ? content.items.get(inv.item)?.weightLb ?? 0 : 0);
+  return each * inv.qty;
+}
+
+/**
+ * Carried weight (PHB p. 176): every entry plus coins (50 to the pound). Entries inside an extradimensional
+ * container (Bag of Holding, DMG p. 153) don't count; the container's own printed weight does.
+ * `contents` gives each container's load, to check against its capacity.
+ */
+export function carriedWeight(content: Content, inventory: { uid: string; item?: string; magic?: string; qty: number; inside?: string }[], coins: number) {
+  const weightless = new Set(inventory.filter((i) => i.magic && content.magicItems.get(i.magic)?.container?.weightless).map((i) => i.uid));
+  const contents: Record<string, number> = {};
+  let total = coins / 50;
+  for (const i of inventory) {
+    const w = entryWeight(content, i);
+    if (i.inside && weightless.has(i.inside)) contents[i.inside] = (contents[i.inside] ?? 0) + w;
+    else total += w;
+  }
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return { total: round(total), contents: Object.fromEntries(Object.entries(contents).map(([k, v]) => [k, round(v)])) };
+}
+
+/** Mundane items a magic weapon or armor can be, from its printed parenthetical ("any sword that deals slashing
+ * damage", "any axe or sword", "arrow", "medium or heavy, but not hide", "studded leather", "shield"). */
+export function baseCandidates(mi: MagicItem, content: Content): Item[] {
+  if (mi.type !== "weapon" && mi.type !== "armor") return [];
+  const all = [...content.items.values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (mi.baseItems?.length) return all.filter((it) => mi.baseItems!.includes(it.id) || it.tags.some((t) => mi.baseItems!.includes(t)));
+  const sub = (mi.subtype ?? "").toLowerCase().trim();
+  const plain = (it: Item) => it.name.toLowerCase().replace(/\s*\(.*\)$/, "");
+  /** "studded leather" → Studded leather only (not Leather); "arrow" → Arrows. */
+  const named = (list: Item[]) => {
+    const exact = list.filter((it) => plain(it) === sub || plain(it) === `${sub}s`);
+    return exact.length ? exact : list.filter((it) => sub.split(/,|\bor\b/).map((x) => x.trim()).filter(Boolean).some((x) => plain(it) === x || plain(it) === `${x}s`));
+  };
+  if (mi.type === "weapon") {
+    if (/\bammunition\b/.test(sub)) return all.filter((it) => it.category === "ammunition");
+    const weapons = all.filter((it) => it.weapon);
+    const ammo = all.filter((it) => it.category === "ammunition");
+    if (/\b(swords?|axes?)\b/.test(sub)) {
+      return weapons.filter((it) => (/\bswords?\b/.test(sub) && /sword|rapier|scimitar/i.test(it.name)) || (/\baxes?\b/.test(sub) && /axe/i.test(it.name)))
+        .filter((it) => !/slashing/.test(sub) || it.weapon!.damage?.type === "slashing");
+    }
+    if (sub === "any" || !sub) return weapons;
+    const n = named([...weapons, ...ammo]);
+    return n.length ? n : weapons;
+  }
+  if (sub.includes("shield")) return all.filter((it) => it.shield);
+  const armors = all.filter((it) => it.armor);
+  const types = (["light", "medium", "heavy"] as const).filter((t) => new RegExp(`\\b${t}\\b`).test(sub));
+  if (types.length) {
+    const not = /but not ([a-z ]+)/.exec(sub)?.[1]?.trim();
+    return armors.filter((it) => types.includes(it.armor!.type) && (!not || plain(it) !== not));
+  }
+  if (sub === "any" || !sub) return armors;
+  const n = named(armors);
+  return n.length ? n : armors;
+}
+
 export class Content {
   readonly races = new Map<string, Race>();
   readonly subraces = new Map<string, Subrace>();

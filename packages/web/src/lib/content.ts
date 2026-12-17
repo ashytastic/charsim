@@ -28,7 +28,7 @@ export function useContentRows() {
 /** Books present in the content table, for the campaign settings picker. */
 export function useAvailableBooks() {
   const rows = useContentRows();
-  return useMemo(() => [...new Set((rows.data ?? []).map((r) => r.book))].sort(), [rows.data]);
+  return useMemo(() => [...new Set((rows.data ?? []).map((r) => r.book.toUpperCase()))].sort(), [rows.data]);
 }
 
 /** A campaign's homebrew magic items (made by its DM with the questionnaire), as content rows. */

@@ -46,4 +46,8 @@ export function normalizeSettings(raw: unknown): CampaignSettings {
   return merged;
 }
 
-export const bookAllowed = (s: CampaignSettings, book: string) => ["PHB", "DMG", "MM", "HOMEBREW"].includes(book) || s.books.length === 0 || (s.books as string[]).includes(book);
+/** Content rows use lowercase book codes ("dmg"), settings may hold either case: compare case-insensitively. */
+export const bookAllowed = (s: CampaignSettings, book: string) => {
+  const b = book.toUpperCase();
+  return ["PHB", "DMG", "MM", "HOMEBREW"].includes(b) || s.books.length === 0 || s.books.some((x) => x.toUpperCase() === b);
+};

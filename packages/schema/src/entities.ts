@@ -365,6 +365,10 @@ export const MagicItem = Base.extend({
   charges: z.object({ max: Amount, recharge: z.string() }).optional(),
   tables: z.array(z.object({ name: Text, columns: z.array(z.string()).min(2), rows: z.array(z.array(z.string())).min(1) })).default([]),
   cursed: z.boolean().optional(),
+  /** Printed weight ("The bag weighs 15 pounds"); otherwise the base item's weight counts. */
+  weightLb: z.number().nonnegative().optional(),
+  /** Extradimensional storage (Bag of Holding): what's inside doesn't add to the carried weight. */
+  container: z.object({ capacityLb: z.number().positive().optional(), weightless: z.literal(true) }).optional(),
 });
 export type MagicItem = z.infer<typeof MagicItem>;
 

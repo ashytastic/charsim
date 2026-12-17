@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
 import {
-  ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, magicItemView, newUid, profName, signed, titleCase,
-  type CharacterData, type Content, type CustomAttack, type Derived,
+  ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, carriedWeight, entryWeight, magicItemView, newUid, profName, signed, titleCase,
+  type CharacterData, type Content, type CustomAttack, type Derived, type InventoryItem,
 } from "@dnd/engine";
-import type { Item, MagicItem } from "@dnd/schema";
+import { rollDie } from "../lib/dice";
+import { AddItemDialog } from "./AddItem";
 import { Badge, Button, Card, Disclosure, Prose, Select, Source } from "./ui";
 
 /** When present, the sheet's play parts (backpack, attacks, quick glance) can be changed. */
@@ -322,115 +323,111 @@ function matchesItem(i: CharacterData["inventory"][number], query: string, conte
   return q.split(/\s+/).every((w) => hay.includes(w));
 }
 
-/** Magic items to pick from: one entry per tier for "rarity varies" items. */
-type MagicOption = { label: string; magic: string; variant?: string; mi: MagicItem };
-function magicOptions(content: Content): MagicOption[] {
-  const out: MagicOption[] = [];
-  for (const mi of content.magicItems.values()) {
-    if (mi.variants?.length) for (const v of mi.variants) out.push({ label: v.name, magic: mi.id, variant: v.id, mi });
-    else out.push({ label: mi.name, magic: mi.id, mi });
-  }
-  return out.sort((a, b) => a.label.localeCompare(b.label));
-}
-
-/** Mundane items a magic weapon or armor can be ("any sword", "plate", "light, medium, or heavy", "shield"). */
-export function baseCandidates(mi: MagicItem, content: Content): Item[] {
-  if (mi.type !== "weapon" && mi.type !== "armor") return [];
-  const all = [...content.items.values()].sort((a, b) => a.name.localeCompare(b.name));
-  if (mi.baseItems?.length) return all.filter((it) => mi.baseItems!.includes(it.id) || it.tags.some((t) => mi.baseItems!.includes(t)));
-  const sub = (mi.subtype ?? "").toLowerCase();
-  const named = (list: Item[]) => list.filter((it) => sub.includes(it.name.toLowerCase()));
-  if (mi.type === "weapon") {
-    if (sub.includes("ammunition")) return all.filter((it) => it.category === "ammunition");
-    const weapons = all.filter((it) => it.weapon);
-    if (/\bsword\b/.test(sub)) return weapons.filter((it) => /sword|rapier|scimitar/i.test(it.name));
-    if (/\baxe\b/.test(sub)) return weapons.filter((it) => /axe/i.test(it.name));
-    const n = named(weapons);
-    return n.length ? n : weapons;
-  }
-  if (sub.includes("shield")) return all.filter((it) => it.shield);
-  const armors = all.filter((it) => it.armor);
-  const n = named(armors);
-  if (n.length) return n;
-  const types = (["light", "medium", "heavy"] as const).filter((t) => sub.includes(t));
-  return types.length ? armors.filter((it) => types.includes(it.armor!.type)) : armors;
+/** "1d6 + 1 daily at dawn" → regained charges; undefined when the recharge isn't a dice roll. */
+function rollRecharge(text: string): number | undefined {
+  const m = /(\d+)d(\d+)(?:\s*\+\s*(\d+))?/.exec(text);
+  if (!m) return /\bdaily at dawn\b/.test(text) && /\ball\b/i.test(text) ? Infinity : undefined;
+  let n = Number(m[3] ?? 0);
+  for (let i = 0; i < Number(m[1]); i++) n += rollDie(Number(m[2]));
+  return n;
 }
 
 export function Backpack({ data, content, edit }: { data: CharacterData; content: Content; edit?: SheetEdit }) {
-  const [name, setName] = useState("");
-  const [qty, setQty] = useState(1);
   const [query, setQuery] = useState("");
-  const items = [...content.items.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const magic = magicOptions(content);
-  const [base, setBase] = useState("");
+  const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const typedMagic = items.some((x) => x.name.toLowerCase() === name.trim().toLowerCase()) ? undefined : magic.find((m) => m.label.toLowerCase() === name.trim().toLowerCase());
-  const bases = typedMagic ? baseCandidates(typedMagic.mi, content) : [];
-  const attunedCount = data.inventory.filter((i) => i.attuned).length;
-  const weight = data.inventory.reduce((w, i) => w + (i.item ? content.items.get(i.item)?.weightLb ?? 0 : 0) * i.qty, 0)
-    + COINS.reduce((n, k) => n + data.coins[k], 0) / 50;
+  const [note, setNote] = useState<{ uid: string; text: string } | null>(null);
+  const coinCount = COINS.reduce((n, k) => n + data.coins[k], 0);
+  const weight = carriedWeight(content, data.inventory, coinCount);
   const setInv = (fn: (inv: CharacterData["inventory"]) => CharacterData["inventory"]) => edit?.set((c) => ({ ...c, inventory: fn(c.inventory) }));
-  const add = () => {
-    const n = name.trim();
-    if (!n) return;
-    const it = items.find((x) => x.name.toLowerCase() === n.toLowerCase());
-    if (!it && typedMagic) {
-      const baseId = bases.length === 1 ? bases[0]!.id : bases.some((b) => b.id === base) ? base : undefined;
-      if (bases.length > 1 && !baseId) return;
-      setInv((inv) => [...inv, { uid: newUid(), item: baseId, magic: typedMagic.magic, variant: typedMagic.variant, qty }]);
-      setName(""); setQty(1); setBase("");
-      return;
+  const attunedCount = data.inventory.filter((i) => i.attuned).length;
+  const containers = data.inventory.filter((i) => i.magic && content.magicItems.get(i.magic)?.container);
+
+  const add = (entries: InventoryItem[]) => setInv((inv) => {
+    let next = [...inv];
+    for (const e of entries) {
+      const it = e.item ? content.items.get(e.item) : undefined;
+      // wearing armor or a shield takes the place of the one worn now
+      if (e.equipped && (it?.armor || it?.shield)) next = next.map((x) => { const xi = x.item ? content.items.get(x.item) : undefined; return (it.armor && xi?.armor) || (it.shield && xi?.shield) ? { ...x, equipped: false } : x; });
+      const same = !e.magic && !e.equipped && next.find((x) => !x.magic && !x.inside && !x.equipped && (e.item ? x.item === e.item : !x.item && x.name?.toLowerCase() === e.name?.toLowerCase()));
+      next = same ? next.map((x) => (x === same ? { ...x, qty: x.qty + e.qty } : x)) : [...next, e];
     }
-    setInv((inv) => {
-      const same = inv.find((x) => (it ? x.item === it.id : !x.item && x.name?.toLowerCase() === n.toLowerCase()));
-      if (same) return inv.map((x) => (x === same ? { ...x, qty: x.qty + qty } : x));
-      return [...inv, { uid: newUid(), item: it?.id, name: it ? undefined : n, qty }];
-    });
-    setName(""); setQty(1);
-  };
+    return next;
+  });
+  // each container is followed by what's inside it
+  const top = data.inventory.filter((i) => !i.inside || !data.inventory.some((c) => c.uid === i.inside));
+  const rows = top.flatMap((i) => [{ i, inner: false }, ...data.inventory.filter((x) => x.inside === i.uid).map((x) => ({ i: x, inner: true }))])
+    .filter(({ i }) => matchesItem(i, query, content));
 
   return (
-    <Card title={`Backpack (${data.inventory.length})`} collapseKey="backpack">
+    <Card title={`Backpack (${data.inventory.length})`} collapseKey="backpack" actions={edit && <Button className="py-1" onClick={() => setAdding(true)}>Add item</Button>}>
       {data.inventory.length > 5 && (
         <input type="search" className={`${inputCls} mb-2`} placeholder="Search the backpack…" aria-label="Search the backpack" value={query} onChange={(e) => setQuery(e.target.value)} />
       )}
-      {data.inventory.length === 0 ? <p className="text-sm text-muted">Empty.</p> : (
+      {data.inventory.length === 0 ? <p className="text-sm text-muted">Empty.{edit && " Use Add item to pick from the full list of gear and magic items."}</p> : (
         <ul className="@container divide-y divide-line text-sm">
-          {data.inventory.filter((i) => matchesItem(i, query, content)).map((i) => {
+          {rows.map(({ i, inner }) => {
             const it = i.item ? content.items.get(i.item) : undefined;
             const mv = magicItemView(content, i);
             const wearable = !!(it?.armor || it?.shield || mv);
+            const label = mv?.name ?? it?.name ?? i.name ?? "Item";
+            const each = entryWeight(content, { ...i, qty: 1 });
+            const charges = mv?.item.charges;
+            const cont = mv?.item.container;
             const detail = it?.weapon
               ? `${it.weapon.damage ? `${it.weapon.damage.dice} ${it.weapon.damage.type}` : ""}${it.weapon.properties.length ? ` · ${it.weapon.properties.join(", ")}` : ""}${it.weapon.range ? ` · ${it.weapon.range.normal}/${it.weapon.range.long} ft.` : ""}`
               : it?.armor ? `AC ${it.armor.baseAc}${it.armor.dexCap === null ? " + Dex" : it.armor.dexCap ? ` + Dex (max ${it.armor.dexCap})` : ""}${it.armor.stealthDisadvantage ? " · stealth disadvantage" : ""}`
               : it?.shield ? `+${it.shield.acBonus} AC` : "";
             return (
-              <li key={i.uid} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+              <li key={i.uid} className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 ${inner ? "ml-3 border-l-2 border-violet-400/50 pl-3" : ""}`}>
                 <span className="min-w-0 basis-full @lg:basis-0 @lg:flex-1">
                   {mv ? (
-                    <button type="button" className="font-medium text-violet-700 hover:underline dark:text-violet-300" aria-expanded={open === i.uid} onClick={() => setOpen(open === i.uid ? null : i.uid)}>{mv.name}</button>
-                  ) : <span className="font-medium">{it?.name ?? i.name}</span>}
+                    <button type="button" className="font-medium text-violet-700 hover:underline dark:text-violet-300" aria-expanded={open === i.uid} onClick={() => setOpen(open === i.uid ? null : i.uid)}>{label}</button>
+                  ) : <span className="font-medium">{label}</span>}
                   {mv && <span className="ml-2 text-xs text-subtle">{mv.rarity}{mv.attunement ? " · requires attunement" : ""}{mv.item.source.book === "HOMEBREW" ? " · homebrew" : ""}</span>}
                   {detail && <span className="ml-2 text-xs text-subtle">{detail}</span>}
                   {i.equipped && <Badge tone="green">{mv && !it ? "Worn" : "Equipped"}</Badge>}
                   {i.attuned && <Badge tone="sky">Attuned</Badge>}
+                  {cont && (
+                    <span className={`block text-xs ${cont.capacityLb && (weight.contents[i.uid] ?? 0) > cont.capacityLb ? "text-red-700 dark:text-red-300" : "text-subtle"}`}>
+                      Holds {weight.contents[i.uid] ?? 0}{cont.capacityLb ? ` / ${cont.capacityLb}` : ""} lb.; contents don't count toward what you carry
+                      {cont.capacityLb && (weight.contents[i.uid] ?? 0) > cont.capacityLb ? ". Overloaded: read the item's description." : ""}
+                    </span>
+                  )}
                   {mv && open === i.uid && (
                     <span className="mt-1 block rounded-md bg-raised-2 p-2 text-xs">
                       <Prose text={mv.item.text} />
                       {mv.attunement && !i.attuned && <span className="mt-1 block text-amber-700 dark:text-amber-300">Not attuned: it does nothing until you attune to it during a short rest.</span>}
-                      {!i.equipped && <span className="mt-1 block text-subtle">Its effects apply while you wear or wield it.</span>}
+                      {!i.equipped && mv.effects.length + (mv.bonus ? 1 : 0) > 0 && <span className="mt-1 block text-subtle">Its effects apply while you wear or wield it.</span>}
                     </span>
                   )}
                 </span>
-                {it?.weightLb ? <span className="text-xs text-subtle tabular-nums @max-lg:mr-auto">{+(it.weightLb * i.qty).toFixed(2)} lb.</span> : null}
+                {each ? <span className="text-xs text-subtle tabular-nums @max-lg:mr-auto">{+(each * i.qty).toFixed(2)} lb.</span> : null}
+                {charges && (
+                  <span className="flex items-center gap-1 text-xs">
+                    <span className="text-subtle">Charges</span>
+                    {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`Use a charge of ${label}`} disabled={(i.chargesUsed ?? 0) >= Number(charges.max)} onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, chargesUsed: (x.chargesUsed ?? 0) + 1 } : x)))}>−</Button>}
+                    <span className="w-10 text-center tabular-nums">{Number(charges.max) - (i.chargesUsed ?? 0)}/{Number(charges.max)}</span>
+                    {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`Regain a charge of ${label}`} disabled={!i.chargesUsed} onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, chargesUsed: Math.max(0, (x.chargesUsed ?? 0) - 1) } : x)))}>+</Button>}
+                    {edit && rollRecharge(charges.recharge) !== undefined && (
+                      <Button variant="ghost" className="px-2 py-0.5 text-xs" title={`Recharge: ${charges.recharge}`} disabled={!i.chargesUsed} onClick={() => {
+                        const n = rollRecharge(charges.recharge)!;
+                        const used = i.chargesUsed ?? 0, back = Math.min(used, n);
+                        setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, chargesUsed: used - back } : x)));
+                        setNote({ uid: i.uid, text: `${Number.isFinite(n) ? `Rolled ${n}: ` : ""}regained ${back}` });
+                      }}>Recharge</Button>
+                    )}
+                    {note?.uid === i.uid && <span className="text-green-700 dark:text-green-300">{note.text}</span>}
+                  </span>
+                )}
                 <span className="flex items-center gap-1">
-                  {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`One less ${it?.name ?? i.name}`} onClick={() => setInv((inv) => inv.flatMap((x) => (x.uid !== i.uid ? [x] : x.qty > 1 ? [{ ...x, qty: x.qty - 1 }] : [])))}>−</Button>}
+                  {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`One less ${label}`} onClick={() => setInv((inv) => inv.flatMap((x) => (x.uid !== i.uid ? [x] : x.qty > 1 ? [{ ...x, qty: x.qty - 1 }] : [])).map((x) => (x.inside === i.uid && i.qty <= 1 ? { ...x, inside: undefined } : x)))}>−</Button>}
                   <span className="w-7 text-center tabular-nums">{i.qty}</span>
-                  {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`One more ${it?.name ?? i.name}`} onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, qty: x.qty + 1 } : x)))}>+</Button>}
+                  {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`One more ${label}`} onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, qty: x.qty + 1 } : x)))}>+</Button>}
                 </span>
                 {edit && wearable && (
                   <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.map((x) => {
-                    if (x.uid === i.uid) return { ...x, equipped: !x.equipped };
+                    if (x.uid === i.uid) return { ...x, equipped: !x.equipped, inside: x.equipped ? x.inside : undefined };
                     const xi = x.item ? content.items.get(x.item) : undefined;
                     if (!i.equipped && ((it?.armor && xi?.armor) || (it?.shield && xi?.shield))) return { ...x, equipped: false };
                     return x;
@@ -440,34 +437,17 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
                   <Button variant="ghost" className="px-2 py-0.5 text-xs" disabled={!i.attuned && attunedCount >= 3} title={!i.attuned && attunedCount >= 3 ? "You can be attuned to at most 3 items" : undefined}
                     onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, attuned: !x.attuned } : x)))}>{i.attuned ? "End attunement" : "Attune"}</Button>
                 )}
-                {edit && <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.filter((x) => x.uid !== i.uid))}>Remove</Button>}
+                {edit && !cont && !i.equipped && (i.inside ? (
+                  <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, inside: undefined } : x)))}>Take out</Button>
+                ) : containers.map((c) => (
+                  <Button key={c.uid} variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, inside: c.uid } : x)))}>Put in {magicItemView(content, c)?.name}</Button>
+                )))}
+                {edit && <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.filter((x) => x.uid !== i.uid).map((x) => (x.inside === i.uid ? { ...x, inside: undefined } : x)))}>Remove</Button>}
               </li>
             );
           })}
-          {query && !data.inventory.some((i) => matchesItem(i, query, content)) && <li className="py-2 text-muted">Nothing in the backpack matches "{query}".</li>}
+          {query && rows.length === 0 && <li className="py-2 text-muted">Nothing in the backpack matches "{query}".</li>}
         </ul>
-      )}
-
-      {edit && (
-        <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}>
-          <label className="min-w-48 flex-1"><span className="text-xs text-muted">Add item (pick from the list or type your own)</span>
-            <input className={inputCls} list="item-catalogue" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
-          </label>
-          <datalist id="item-catalogue">
-            {items.map((it) => <option key={it.id} value={it.name} />)}
-            {magic.map((m) => <option key={`${m.magic}#${m.variant ?? ""}`} value={m.label}>{m.mi.source.book === "HOMEBREW" ? "homebrew magic item" : "magic item"}</option>)}
-          </datalist>
-          {bases.length > 1 && (
-            <label className="min-w-40"><span className="text-xs text-muted">Which {typedMagic!.mi.type === "armor" ? "armor" : "weapon"}?</span>
-              <Select aria-label="Base item" value={base} onChange={(e) => setBase(e.target.value)}>
-                <option value="">Choose…</option>
-                {bases.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </Select>
-            </label>
-          )}
-          <label className="w-20"><span className="text-xs text-muted">Qty</span><input type="number" min={1} className={inputCls} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} /></label>
-          <Button type="submit" className="py-1.5" disabled={bases.length > 1 && !base}>Add</Button>
-        </form>
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
@@ -479,8 +459,9 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
             <span className="text-xs text-muted">{k}</span>
           </label>
         ))}
-        <span className="ml-auto text-xs text-subtle">Total weight {+weight.toFixed(1)} lb.</span>
+        <span className="ml-auto text-xs text-subtle">Total weight {+weight.total.toFixed(1)} lb.</span>
       </div>
+      {adding && <AddItemDialog content={content} data={data} add={add} close={() => setAdding(false)} />}
     </Card>
   );
 }

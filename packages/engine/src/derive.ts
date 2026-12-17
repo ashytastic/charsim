@@ -1,7 +1,7 @@
 import type { Ability, Class, Effect, Feat, Item, Skill, SourceRef, Spell, Subclass } from "@dnd/schema";
 import { evaluateFormula, type FormulaScope } from "@dnd/schema/formula";
 import { classLevels, type CharacterData } from "./character.ts";
-import { magicItemView, type Content } from "./content.ts";
+import { carriedWeight, magicItemView, type Content } from "./content.ts";
 import {
   ABILITY_NAMES, FULL_CASTER_SLOTS, PACT_SLOTS, PICKABLE_LANGUAGES, POINT_BUY_BUDGET, POINT_BUY_COST, STANDARD_ARRAY,
   modifier, multiclassCasterLevel, proficiencyBonus, singleClassCasterLevel, titleCase, type Progression,
@@ -503,7 +503,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
   const sizeStep = (SIZE_STEP[String(race?.size ?? "medium").toLowerCase()] ?? 0) + (features.some((f) => f.id.endsWith("/powerful-build")) ? 1 : 0);
   const sizeFactor = sizeStep < 0 ? 0.5 : 2 ** sizeStep;
   const coinCount = ch.coins.cp + ch.coins.sp + ch.coins.ep + ch.coins.gp + ch.coins.pp;
-  const carried = Math.round((ch.inventory.reduce((w, i) => w + (i.item ? content.items.get(i.item)?.weightLb ?? 0 : 0) * i.qty, 0) + coinCount / 50) * 100) / 100;
+  const carried = carriedWeight(content, ch.inventory, coinCount).total;
   const capacity = score.str * 15 * sizeFactor;
   let encStatus: Derived["encumbrance"]["status"] = "ok";
   if (settings.encumbrance === "variant") {
