@@ -1,4 +1,4 @@
-import { Link, NavLink, Navigate, Outlet } from "react-router";
+import { Link, NavLink, Navigate, Outlet, useMatch } from "react-router";
 import { supabase } from "../lib/supabase";
 import { useAuth, useProfile } from "../lib/auth";
 import { Button, Spinner } from "./ui";
@@ -8,6 +8,7 @@ import { ThemeToggle } from "../lib/theme";
 export default function Layout() {
   const { session, loading } = useAuth();
   const profile = useProfile();
+  const wide = !!useMatch("/character/:id/play");
   if (loading) return <div className="p-6"><Spinner /></div>;
   if (!session) return <Navigate to="/login" replace />;
   const link = ({ isActive }: { isActive: boolean }) => `rounded px-2 py-1 text-sm ${isActive ? "bg-raised-2 font-medium" : "text-muted hover:bg-raised"}`;
@@ -25,7 +26,7 @@ export default function Layout() {
           <Button variant="ghost" onClick={() => supabase.auth.signOut()}>Sign out</Button>
         </div>
       </header>
-      <main className="mx-auto max-w-4xl space-y-4 px-4 py-6">
+      <main className={`mx-auto space-y-4 px-4 py-6 ${wide ? "max-w-[96rem]" : "max-w-4xl"}`}>
         <Outlet />
       </main>
     </div>

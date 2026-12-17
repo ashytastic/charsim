@@ -14,6 +14,7 @@ import Campaign from "./pages/Campaign";
 import CampaignSettings from "./pages/CampaignSettings";
 import CharacterView from "./pages/CharacterView";
 import LevelUp from "./pages/LevelUp";
+import PlaySheet from "./pages/PlaySheet";
 import Builder from "./pages/builder/Builder";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1 } } });
@@ -33,6 +34,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="character/:id" element={<CharacterView />} />
               <Route path="character/:id/build" element={<Builder />} />
               <Route path="character/:id/level-up" element={<LevelUp />} />
+              <Route path="character/:id/play" element={<PlaySheet />} />
               <Route path="admin" element={<Admin />} />
               <Route path="admin/campaign/:id" element={<AdminCampaign />} />
             </Route>

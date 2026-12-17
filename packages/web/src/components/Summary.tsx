@@ -17,15 +17,15 @@ const Stat = ({ label, value, sub }: { label: string; value: ReactNode; sub?: st
 );
 
 /** Proficiency marker: same box size for every state so skill names line up. */
-function ProfDot({ level }: { level: 0 | 0.5 | 1 | 2 }) {
+export function ProfDot({ level }: { level: 0 | 0.5 | 1 | 2 }) {
   const look = level === 2 ? "bg-current outline-1 outline-offset-1 outline-current outline" : level === 1 ? "bg-current" : level === 0.5 ? "bg-[linear-gradient(90deg,currentColor_50%,transparent_50%)]" : "";
   return <span aria-hidden="true" className={`inline-block size-2.5 shrink-0 rounded-full border border-current ${look} ${level ? "text-accent" : "text-faint"}`} />;
 }
 
-const ordinal = (n: number) => ["", "1st", "2nd", "3rd"][n] ?? `${n}th`;
+export const ordinal = (n: number) => ["", "1st", "2nd", "3rd"][n] ?? `${n}th`;
 
 /** Clickable use counter: filled = available. Click a filled pip to spend one, an empty one to get one back. */
-function Pips({ total, used, onChange, label }: { total: number; used: number; onChange?: (used: number) => void; label: string }) {
+export function Pips({ total, used, onChange, label }: { total: number; used: number; onChange?: (used: number) => void; label: string }) {
   const avail = Math.max(0, total - used);
   return (
     <span className="inline-flex flex-wrap items-center gap-1" aria-label={`${label}: ${avail} of ${total} left`}>
@@ -320,7 +320,7 @@ function matchesItem(i: CharacterData["inventory"][number], query: string, conte
   return q.split(/\s+/).every((w) => hay.includes(w));
 }
 
-function Backpack({ data, content, edit }: { data: CharacterData; content: Content; edit?: SheetEdit }) {
+export function Backpack({ data, content, edit }: { data: CharacterData; content: Content; edit?: SheetEdit }) {
   const [name, setName] = useState("");
   const [qty, setQty] = useState(1);
   const [query, setQuery] = useState("");
@@ -346,7 +346,7 @@ function Backpack({ data, content, edit }: { data: CharacterData; content: Conte
         <input type="search" className={`${inputCls} mb-2`} placeholder="Search the backpack…" aria-label="Search the backpack" value={query} onChange={(e) => setQuery(e.target.value)} />
       )}
       {data.inventory.length === 0 ? <p className="text-sm text-muted">Empty.</p> : (
-        <ul className="divide-y divide-line text-sm">
+        <ul className="@container divide-y divide-line text-sm">
           {data.inventory.filter((i) => matchesItem(i, query, content)).map((i) => {
             const it = i.item ? content.items.get(i.item) : undefined;
             const wearable = !!(it?.armor || it?.shield);
@@ -356,12 +356,12 @@ function Backpack({ data, content, edit }: { data: CharacterData; content: Conte
               : it?.shield ? `+${it.shield.acBonus} AC` : "";
             return (
               <li key={i.uid} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
-                <span className="min-w-0 basis-full sm:basis-0 sm:flex-1">
+                <span className="min-w-0 basis-full @lg:basis-0 @lg:flex-1">
                   <span className="font-medium">{it?.name ?? i.name}</span>
                   {detail && <span className="ml-2 text-xs text-subtle">{detail}</span>}
                   {i.equipped && <Badge tone="green">Equipped</Badge>}
                 </span>
-                {it?.weightLb ? <span className="text-xs text-subtle tabular-nums max-sm:mr-auto">{+(it.weightLb * i.qty).toFixed(2)} lb.</span> : null}
+                {it?.weightLb ? <span className="text-xs text-subtle tabular-nums @max-lg:mr-auto">{+(it.weightLb * i.qty).toFixed(2)} lb.</span> : null}
                 <span className="flex items-center gap-1">
                   {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`One less ${it?.name ?? i.name}`} onClick={() => setInv((inv) => inv.flatMap((x) => (x.uid !== i.uid ? [x] : x.qty > 1 ? [{ ...x, qty: x.qty - 1 }] : [])))}>−</Button>}
                   <span className="w-7 text-center tabular-nums">{i.qty}</span>
