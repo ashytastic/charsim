@@ -13,6 +13,33 @@ export type InventoryItem = {
   equipped?: boolean;
 };
 
+/** A hand-made attack (spell attack, improvised weapon, natural weapon not in the inventory…). */
+export type CustomAttack = {
+  uid: string;
+  name: string;
+  /** Ability whose modifier is added to the attack roll; "none" for a fixed bonus only. */
+  ability: "str" | "dex" | "con" | "int" | "wis" | "cha" | "none";
+  proficient: boolean;
+  /** Extra flat bonus to hit (magic weapon, etc.). */
+  bonus: number;
+  /** Damage dice, e.g. "1d8" or "2d6"; empty for no damage. */
+  damage: string;
+  /** Add the ability modifier to damage. */
+  addMod: boolean;
+  type?: string;
+  notes?: string;
+};
+
+/** Things that change during play (the full living sheet arrives in Milestone 4). */
+export type PlayState = {
+  inspiration: boolean;
+  /** Expended spell slots per level (index 0 = 1st). */
+  slotsUsed: number[];
+  pactUsed: number;
+  /** Expended uses per resource id. */
+  resourcesUsed: Record<string, number>;
+};
+
 export type CharacterDetails = {
   alignment?: string; gender?: string; age?: string; height?: string; weight?: string;
   eyes?: string; skin?: string; hair?: string; faith?: string;
@@ -41,6 +68,8 @@ export type CharacterData = {
   equipment: { mode?: "packages" | "gold"; picks: Record<string, number>; anyOf: Record<string, string>; gold?: number; applied?: boolean };
   inventory: InventoryItem[];
   coins: Coins;
+  customAttacks: CustomAttack[];
+  play: PlayState;
   details: CharacterDetails;
   xp: number;
   /** Builder progress: true once the player finished the creation steps. */
@@ -59,6 +88,8 @@ export const emptyCharacter = (): CharacterData => ({
   equipment: { picks: {}, anyOf: {} },
   inventory: [],
   coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 },
+  customAttacks: [],
+  play: { inspiration: false, slotsUsed: [], pactUsed: 0, resourcesUsed: {} },
   details: {},
   xp: 0,
 });
@@ -75,7 +106,8 @@ export function normalizeCharacter(raw: unknown): CharacterData {
     coins: { ...base.coins, ...d.coins },
     details: { ...d.details },
     levels: d.levels ?? [], subclasses: d.subclasses ?? {}, choices: d.choices ?? {}, optionalFeatures: d.optionalFeatures ?? [],
-    spells: d.spells ?? {}, inventory: d.inventory ?? [],
+    spells: d.spells ?? {}, inventory: d.inventory ?? [], customAttacks: d.customAttacks ?? [],
+    play: { ...base.play, ...d.play },
   };
 }
 

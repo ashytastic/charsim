@@ -21,16 +21,34 @@ export function Field({ label, hint, ...props }: InputHTMLAttributes<HTMLInputEl
   );
 }
 
-export function Card({ title, actions, children }: { title?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/**
+ * A section box. With `collapseKey` the title becomes a button that folds the card; the state is remembered per device.
+ */
+export function Card({ title, actions, children, collapseKey, defaultOpen = true }: { title?: ReactNode; actions?: ReactNode; children?: ReactNode; collapseKey?: string; defaultOpen?: boolean }) {
+  const storageKey = collapseKey ? `card:${collapseKey}` : undefined;
+  const [open, setOpen] = useState(() => {
+    if (!storageKey) return true;
+    try { const v = localStorage.getItem(storageKey); return v === null ? defaultOpen : v === "1"; } catch { return defaultOpen; }
+  });
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    try { if (storageKey) localStorage.setItem(storageKey, next ? "1" : "0"); } catch { /* not persisted */ }
+  };
   return (
     <section className="rounded-lg border border-line bg-surface p-4 shadow-sm">
       {(title || actions) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          {title && <h2 className="text-lg font-semibold">{title}</h2>}
-          {actions}
+        <div className={`flex items-center justify-between gap-2 ${open && children ? "mb-3" : ""}`}>
+          {title && (collapseKey ? (
+            <button type="button" onClick={toggle} aria-expanded={open} className="-m-1 flex min-w-0 flex-1 items-center gap-2 rounded p-1 text-left hover:bg-raised">
+              <span className={`text-subtle transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true">›</span>
+              <h2 className="text-lg font-semibold">{title}</h2>
+            </button>
+          ) : <h2 className="text-lg font-semibold">{title}</h2>)}
+          {open && actions}
         </div>
       )}
-      {children}
+      {open && children}
     </section>
   );
 }

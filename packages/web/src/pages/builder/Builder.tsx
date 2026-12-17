@@ -113,7 +113,7 @@ export default function Builder() {
               </div>
             )}
           </Card>
-          <Summary d={derived} content={content} spells={draft.data.spells} />
+          <Summary d={derived} content={content} data={draft.data} />
         </>
       )}
 

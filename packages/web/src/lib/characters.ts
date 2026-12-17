@@ -32,8 +32,13 @@ export function useCharacterDraft(row: CharacterRow | undefined, readOnly: boole
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef<Draft | null>(null);
 
-  // initialise from the server row once
-  if (row && draft === null) setDraft({ name: row.name, data: normalizeCharacter(row.data) });
+  // initialise from the server row, and take newer server versions while there are no unsaved local changes
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
+  if (row && (draft === null || (row.updated_at !== loadedAt && state === "saved"))) {
+    setDraft({ name: row.name, data: normalizeCharacter(row.data) });
+    setLoadedAt(row.updated_at);
+    latest.current = null;
+  }
 
   const flush = useCallback(async () => {
     clearTimeout(timer.current);

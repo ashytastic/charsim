@@ -47,7 +47,7 @@ export type Caster = {
   cantrips: number; known?: number; prepared?: number; spellbookMin?: number; maxSpellLevel: number;
   lists: string[]; extraSpells: string[]; ritual: string; progression: Progression; classLevel: number;
 };
-export type Attack = { uid: string; name: string; bonus: number; damage: string; type?: string; notes: string[] };
+export type Attack = { uid: string; name: string; bonus: number; damage: string; type?: string; notes: string[]; custom?: boolean };
 
 export type Derived = {
   level: number;
@@ -553,6 +553,17 @@ export function derive(ch: CharacterData, content: Content): Derived {
     attacks.push({ uid: inv.uid, name: it.name, bonus: atkBonus, damage: fmt(dice), type: w.damage?.type, notes: notesW });
   }
   attacks.push({ uid: "unarmed", name: "Unarmed strike", bonus: mod.str + prof + (bonuses.attack ?? 0) + (bonuses["melee-attack"] ?? 0), damage: `${Math.max(0, 1 + mod.str)}`, type: "bludgeoning", notes: [] });
+
+  for (const a of ch.customAttacks) {
+    const m = a.ability === "none" ? 0 : mod[a.ability];
+    const dmgMod = a.addMod ? m : 0;
+    attacks.push({
+      uid: a.uid, name: a.name, custom: true,
+      bonus: m + (a.proficient ? prof : 0) + a.bonus,
+      damage: a.damage ? `${a.damage}${dmgMod ? (dmgMod > 0 ? " + " : " − ") + Math.abs(dmgMod) : ""}` : "–",
+      type: a.type, notes: a.notes ? [a.notes] : [],
+    });
+  }
 
   // ---------------- choice options (needs final proficiencies and scores)
   const derivedLite = { score, profs, casters, slots, pact, featsTaken, charLevel, race, subrace, levelsByClass };

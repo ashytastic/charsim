@@ -71,6 +71,8 @@ export default function LevelUp() {
     const { error } = await supabase.from("characters").update({ data: toSave as unknown as NonNullable<Json> }).eq("id", id);
     setSaving(false);
     if (error) return setSaveError(error.message);
+    // hand the new version to the character page right away (it must not start from the pre-level-up copy)
+    qc.setQueryData(["character", id], { ...ch, data: toSave as unknown as NonNullable<Json>, updated_at: new Date().toISOString() });
     qc.invalidateQueries({ queryKey: ["character", id] });
     qc.invalidateQueries({ queryKey: ["characters", ch.campaign_id] });
     navigate(`/character/${id}`);

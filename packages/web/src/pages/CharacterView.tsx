@@ -1,9 +1,10 @@
 import { useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { derive, normalizeCharacter } from "@dnd/engine";
+import { derive } from "@dnd/engine";
 import { useAuth, useMyCampaigns, useProfile } from "../lib/auth";
-import { useCharacter } from "../lib/characters";
+import { useCharacter, useCharacterDraft } from "../lib/characters";
+import { SaveIndicator } from "./builder/Builder";
 import { useCampaignContent } from "../lib/content";
 import { supabase } from "../lib/supabase";
 import { Badge, Button, Card, ErrorText, Spinner } from "../components/ui";
@@ -18,16 +19,17 @@ export default function CharacterView() {
   const qc = useQueryClient();
   const row = useCharacter(id);
   const { content, isLoading, error } = useCampaignContent(row.data?.campaign?.settings);
-  const data = useMemo(() => normalizeCharacter(row.data?.data), [row.data?.data]);
-  const derived = useMemo(() => (content ? derive(data, content) : undefined), [data, content]);
+  const role = mine.data?.find((m) => m.campaign.id === row.data?.campaign_id)?.role;
+  const canEdit = !!row.data && !row.data.archived_at && (row.data.owner_id === session?.user.id || role === "dm" || !!profile.data?.is_admin);
+  const { draft, update, state, error: saveError } = useCharacterDraft(row.data, !canEdit);
+  const data = draft?.data;
+  const derived = useMemo(() => (content && data ? derive(data, content) : undefined), [data, content]);
 
   if (row.isLoading || isLoading) return <Spinner />;
   if (row.error || error) return <ErrorText error={row.error ?? error} />;
-  if (!row.data || !content || !derived) return <Spinner />;
+  if (!row.data || !content || !derived || !data) return <Spinner />;
   const ch = row.data;
-  const role = mine.data?.find((m) => m.campaign.id === ch.campaign_id)?.role;
   const isOwner = ch.owner_id === session?.user.id;
-  const canEdit = !ch.archived_at && (isOwner || role === "dm" || !!profile.data?.is_admin);
   const canDelete = !ch.archived_at && (isOwner || !!profile.data?.is_admin);
 
   return (
@@ -38,6 +40,7 @@ export default function CharacterView() {
           <h1 className="text-2xl font-semibold">{ch.name}</h1>
           {!data.complete && <Badge tone="amber">Draft</Badge>}
           {ch.archived_at && <Badge tone="amber">Archived</Badge>}
+          {canEdit && <span className="ml-auto"><SaveIndicator state={state} error={saveError} /></span>}
         </div>
         <span className="text-sm text-muted">
           Level {derived.level} · {[derived.race?.name, derived.classes.map((c) => `${c.name}${c.subclass ? ` (${c.subclass.name})` : ""} ${c.level}`).join(" / "), derived.background?.name].filter(Boolean).join(" · ")}
@@ -54,7 +57,7 @@ export default function CharacterView() {
           <ul className="list-disc space-y-0.5 pl-5 text-sm">{derived.issues.map((i) => <li key={i}>{i}</li>)}</ul>
         </Card>
       )}
-      <Summary d={derived} content={content} spells={data.spells} />
+      <Summary d={derived} content={content} data={data} edit={canEdit ? { set: (fn) => update((x) => ({ ...x, data: fn(x.data) })) } : undefined} />
       {canDelete && (
         <div className="flex justify-end">
           <Button variant="danger" onClick={async () => {
