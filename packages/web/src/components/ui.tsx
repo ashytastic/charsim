@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import type React from "react";
 
 export function Button({ variant = "primary", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "danger" | "ghost" }) {
@@ -12,12 +12,14 @@ export function Button({ variant = "primary", className = "", ...props }: Button
 }
 
 export function Field({ label, hint, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) {
+  const id = useId();
+  // the hint describes the field (aria-describedby) instead of becoming part of its name
   return (
-    <label className="block space-y-1">
-      <span className="text-sm font-medium text-ink-2">{label}</span>
-      <input className="w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-base outline-none focus:border-accent focus:ring-2 focus:ring-accent/20" {...props} />
-      {hint && <span className="block text-xs text-subtle">{hint}</span>}
-    </label>
+    <div className="block space-y-1">
+      <label htmlFor={props.id ?? id} className="block text-sm font-medium text-ink-2">{label}</label>
+      <input id={props.id ?? id} aria-describedby={hint ? `${id}-hint` : undefined} className="w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-base outline-none focus:border-accent focus:ring-2 focus:ring-accent/20" {...props} />
+      {hint && <span id={`${id}-hint`} className="block text-xs text-subtle">{hint}</span>}
+    </div>
   );
 }
 
@@ -58,8 +60,8 @@ export function ErrorText({ error }: { error: unknown }) {
   return <p className="text-sm text-accent" role="alert">{error instanceof Error ? error.message : String(error)}</p>;
 }
 
-export function Badge({ children, tone = "stone" }: { children: ReactNode; tone?: "stone" | "red" | "green" | "amber" }) {
-  const tones = { stone: "bg-raised text-ink-2", red: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300", green: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300", amber: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300" };
+export function Badge({ children, tone = "stone" }: { children: ReactNode; tone?: "stone" | "red" | "green" | "amber" | "sky" }) {
+  const tones = { stone: "bg-raised text-ink-2", red: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300", green: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300", amber: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300", sky: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300" };
   return <span className={`inline-block rounded px-1.5 py-0.5 text-xs font-medium ${tones[tone]}`}>{children}</span>;
 }
 

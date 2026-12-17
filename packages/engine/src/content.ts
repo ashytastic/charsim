@@ -1,5 +1,5 @@
 import type {
-  Background, Class, ClassFeatureAddition, Feat, Item, OptionalFeature, Race, Spell, SpellEffect, Subclass, Subrace,
+  Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, OptionalFeature, Race, Spell, SpellEffect, Subclass, Subrace,
 } from "@dnd/schema";
 import { bookAllowed, type CampaignSettings } from "./settings.ts";
 
@@ -11,13 +11,27 @@ type SpellListAddition = { id: string; list: string; spells: string[]; optional?
 /** Collections the builder needs (monsters, magic items and tables are loaded separately later). */
 export const BUILDER_COLLECTIONS = [
   "races", "subraces", "classes", "subclasses", "class-feature-additions", "optional-features",
-  "backgrounds", "feats", "spells", "spell-list-additions", "items", "spell-effects",
+  "backgrounds", "feats", "spells", "spell-list-additions", "items", "spell-effects", "magic-items",
 ] as const;
 
 /**
  * Read-only lookups over the content rows a campaign may use.
  * Rows from books the campaign doesn't allow are dropped up front, so nothing downstream has to check.
  */
+/** A magic item in the inventory, resolved: its name (tier included) and what it adds. */
+export function magicItemView(content: Content, inv: { magic?: string; variant?: string; item?: string }) {
+  const mi = inv.magic ? content.magicItems.get(inv.magic) : undefined;
+  if (!mi) return undefined;
+  const v = inv.variant ? mi.variants?.find((x) => x.id === inv.variant) : undefined;
+  const baseName = inv.item ? content.items.get(inv.item)?.name : undefined;
+  const name = v?.name ?? mi.name;
+  return {
+    item: mi, variant: v, name: baseName && !name.toLowerCase().includes(baseName.toLowerCase()) && (mi.type === "weapon" || mi.type === "armor") ? `${name} (${baseName})` : name,
+    rarity: v?.rarity ?? mi.rarity, bonus: v?.bonus ?? mi.bonus, effects: [...mi.effects, ...(v?.effects ?? [])],
+    attunement: mi.attunement !== false,
+  };
+}
+
 export class Content {
   readonly races = new Map<string, Race>();
   readonly subraces = new Map<string, Subrace>();
@@ -31,6 +45,8 @@ export class Content {
   readonly items = new Map<string, Item>();
   /** Buff/debuff mechanics per spell id (living sheet). */
   readonly spellEffects = new Map<string, SpellEffect>();
+  /** Magic items from the allowed books plus the campaign's homebrew items (book HOMEBREW). */
+  readonly magicItems = new Map<string, MagicItem>();
   private readonly listAdditions: SpellListAddition[] = [];
   private listCache = new Map<string, Set<string>>();
 
@@ -58,6 +74,7 @@ export class Content {
         }
         case "items": this.items.set(r.id, d); break;
         case "spell-effects": this.spellEffects.set(r.id, d); break;
+        case "magic-items": this.magicItems.set(r.id, d); break;
       }
     }
   }

@@ -126,7 +126,7 @@ export default function PlaySheet() {
   const { id = "" } = useParams();
   const { session } = useAuth();
   const row = useCharacter(id);
-  const { content, isLoading, error } = useCampaignContent(row.data?.campaign?.settings);
+  const { content, isLoading, error } = useCampaignContent(row.data?.campaign);
   const readOnly = !!row.data?.archived_at;
   const { draft, update, state, error: saveError } = useCharacterDraft(row.data, readOnly);
 

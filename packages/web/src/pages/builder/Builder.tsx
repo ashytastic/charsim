@@ -46,7 +46,7 @@ export default function Builder() {
   const role = mine.data?.find((m) => m.campaign.id === row.data?.campaign_id)?.role;
   const canEdit = !!row.data && !row.data.archived_at && (row.data.owner_id === session?.user.id || role === "dm" || !!profile.data?.is_admin);
   const { draft, update, state, error, flush } = useCharacterDraft(row.data, !canEdit);
-  const { content, settings, isLoading, error: contentError } = useCampaignContent(row.data?.campaign?.settings);
+  const { content, settings, isLoading, error: contentError } = useCampaignContent(row.data?.campaign);
   const [step, setStep] = useState<StepId>("race");
 
   const derived = useMemo(() => (draft && content ? derive(draft.data, content) : undefined), [draft, content]);

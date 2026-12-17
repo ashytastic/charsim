@@ -12,6 +12,7 @@ import Admin from "./pages/Admin";
 import AdminCampaign from "./pages/AdminCampaign";
 import Campaign from "./pages/Campaign";
 import CampaignSettings from "./pages/CampaignSettings";
+import Homebrew from "./pages/Homebrew";
 import CharacterView from "./pages/CharacterView";
 import LevelUp from "./pages/LevelUp";
 import PlaySheet from "./pages/PlaySheet";
@@ -31,6 +32,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="account" element={<Account />} />
               <Route path="campaign/:id" element={<Campaign />} />
               <Route path="campaign/:id/settings" element={<CampaignSettings />} />
+              <Route path="campaign/:id/homebrew" element={<Homebrew />} />
               <Route path="character/:id" element={<CharacterView />} />
               <Route path="character/:id/build" element={<Builder />} />
               <Route path="character/:id/level-up" element={<LevelUp />} />

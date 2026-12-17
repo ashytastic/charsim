@@ -56,7 +56,12 @@ export default function Campaign() {
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-semibold">{membership.campaign.name}</h1>
         <Badge tone={isDm ? "red" : "stone"}>{isDm ? "You are the DM" : "Player"}</Badge>
-        {(isDm || profile.data?.is_admin) && <Link to={`/campaign/${id}/settings`} className="ml-auto text-sm text-accent hover:underline">Campaign settings</Link>}
+        {(isDm || profile.data?.is_admin) && (
+          <span className="ml-auto flex gap-4 text-sm">
+            <Link to={`/campaign/${id}/homebrew`} className="text-accent hover:underline">Homebrew items</Link>
+            <Link to={`/campaign/${id}/settings`} className="text-accent hover:underline">Campaign settings</Link>
+          </span>
+        )}
       </div>
 
       <Card title="Your characters" actions={<Button onClick={() => create.mutate()} disabled={create.isPending}>New character</Button>}>

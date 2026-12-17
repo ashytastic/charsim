@@ -10,7 +10,14 @@ export type InventoryItem = {
   /** Display name for custom entries ("A letter from a dead colleague"). */
   name?: string;
   qty: number;
+  /** Armor and shields: worn. Magic items: worn or wielded (their effects only apply then). */
   equipped?: boolean;
+  /** Magic item id (DMG, TCE, EGW… or a campaign's homebrew); `item` is then the mundane base item, if any. */
+  magic?: string;
+  /** Which tier of a "rarity varies" item (+1/+2/+3). */
+  variant?: string;
+  /** Attuned (DMG p. 136–138): at most 3 items. Items that need attunement do nothing without it. */
+  attuned?: boolean;
 };
 
 /** A hand-made attack (spell attack, improvised weapon, natural weapon not in the inventory…). */

@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import {
-  ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, newUid, profName, signed, titleCase,
+  ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, magicItemView, newUid, profName, signed, titleCase,
   type CharacterData, type Content, type CustomAttack, type Derived,
 } from "@dnd/engine";
+import type { Item, MagicItem } from "@dnd/schema";
 import { Badge, Button, Card, Disclosure, Prose, Select, Source } from "./ui";
 
 /** When present, the sheet's play parts (backpack, attacks, quick glance) can be changed. */
@@ -315,9 +316,44 @@ function matchesItem(i: CharacterData["inventory"][number], query: string, conte
   const q = query.trim().toLowerCase();
   if (!q) return true;
   const it = i.item ? content.items.get(i.item) : undefined;
-  const hay = [it?.name ?? i.name ?? "", it?.category ?? "", ...(it?.tags ?? []), ...(it?.weapon?.properties ?? []), it?.weapon?.damage?.type ?? "", it?.armor ? "armor " + it.armor.type : "", i.equipped ? "equipped" : ""]
+  const mv = magicItemView(content, i);
+  const hay = [mv ? `${mv.name} magic ${mv.rarity} ${i.attuned ? "attuned" : ""}` : "", it?.name ?? i.name ?? "", it?.category ?? "", ...(it?.tags ?? []), ...(it?.weapon?.properties ?? []), it?.weapon?.damage?.type ?? "", it?.armor ? "armor " + it.armor.type : "", i.equipped ? "equipped" : ""]
     .join(" ").toLowerCase().replace(/-/g, " ");
   return q.split(/\s+/).every((w) => hay.includes(w));
+}
+
+/** Magic items to pick from: one entry per tier for "rarity varies" items. */
+type MagicOption = { label: string; magic: string; variant?: string; mi: MagicItem };
+function magicOptions(content: Content): MagicOption[] {
+  const out: MagicOption[] = [];
+  for (const mi of content.magicItems.values()) {
+    if (mi.variants?.length) for (const v of mi.variants) out.push({ label: v.name, magic: mi.id, variant: v.id, mi });
+    else out.push({ label: mi.name, magic: mi.id, mi });
+  }
+  return out.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Mundane items a magic weapon or armor can be ("any sword", "plate", "light, medium, or heavy", "shield"). */
+export function baseCandidates(mi: MagicItem, content: Content): Item[] {
+  if (mi.type !== "weapon" && mi.type !== "armor") return [];
+  const all = [...content.items.values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (mi.baseItems?.length) return all.filter((it) => mi.baseItems!.includes(it.id) || it.tags.some((t) => mi.baseItems!.includes(t)));
+  const sub = (mi.subtype ?? "").toLowerCase();
+  const named = (list: Item[]) => list.filter((it) => sub.includes(it.name.toLowerCase()));
+  if (mi.type === "weapon") {
+    if (sub.includes("ammunition")) return all.filter((it) => it.category === "ammunition");
+    const weapons = all.filter((it) => it.weapon);
+    if (/\bsword\b/.test(sub)) return weapons.filter((it) => /sword|rapier|scimitar/i.test(it.name));
+    if (/\baxe\b/.test(sub)) return weapons.filter((it) => /axe/i.test(it.name));
+    const n = named(weapons);
+    return n.length ? n : weapons;
+  }
+  if (sub.includes("shield")) return all.filter((it) => it.shield);
+  const armors = all.filter((it) => it.armor);
+  const n = named(armors);
+  if (n.length) return n;
+  const types = (["light", "medium", "heavy"] as const).filter((t) => sub.includes(t));
+  return types.length ? armors.filter((it) => types.includes(it.armor!.type)) : armors;
 }
 
 export function Backpack({ data, content, edit }: { data: CharacterData; content: Content; edit?: SheetEdit }) {
@@ -325,6 +361,12 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
   const [qty, setQty] = useState(1);
   const [query, setQuery] = useState("");
   const items = [...content.items.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const magic = magicOptions(content);
+  const [base, setBase] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const typedMagic = items.some((x) => x.name.toLowerCase() === name.trim().toLowerCase()) ? undefined : magic.find((m) => m.label.toLowerCase() === name.trim().toLowerCase());
+  const bases = typedMagic ? baseCandidates(typedMagic.mi, content) : [];
+  const attunedCount = data.inventory.filter((i) => i.attuned).length;
   const weight = data.inventory.reduce((w, i) => w + (i.item ? content.items.get(i.item)?.weightLb ?? 0 : 0) * i.qty, 0)
     + COINS.reduce((n, k) => n + data.coins[k], 0) / 50;
   const setInv = (fn: (inv: CharacterData["inventory"]) => CharacterData["inventory"]) => edit?.set((c) => ({ ...c, inventory: fn(c.inventory) }));
@@ -332,6 +374,13 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
     const n = name.trim();
     if (!n) return;
     const it = items.find((x) => x.name.toLowerCase() === n.toLowerCase());
+    if (!it && typedMagic) {
+      const baseId = bases.length === 1 ? bases[0]!.id : bases.some((b) => b.id === base) ? base : undefined;
+      if (bases.length > 1 && !baseId) return;
+      setInv((inv) => [...inv, { uid: newUid(), item: baseId, magic: typedMagic.magic, variant: typedMagic.variant, qty }]);
+      setName(""); setQty(1); setBase("");
+      return;
+    }
     setInv((inv) => {
       const same = inv.find((x) => (it ? x.item === it.id : !x.item && x.name?.toLowerCase() === n.toLowerCase()));
       if (same) return inv.map((x) => (x === same ? { ...x, qty: x.qty + qty } : x));
@@ -349,7 +398,8 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
         <ul className="@container divide-y divide-line text-sm">
           {data.inventory.filter((i) => matchesItem(i, query, content)).map((i) => {
             const it = i.item ? content.items.get(i.item) : undefined;
-            const wearable = !!(it?.armor || it?.shield);
+            const mv = magicItemView(content, i);
+            const wearable = !!(it?.armor || it?.shield || mv);
             const detail = it?.weapon
               ? `${it.weapon.damage ? `${it.weapon.damage.dice} ${it.weapon.damage.type}` : ""}${it.weapon.properties.length ? ` · ${it.weapon.properties.join(", ")}` : ""}${it.weapon.range ? ` · ${it.weapon.range.normal}/${it.weapon.range.long} ft.` : ""}`
               : it?.armor ? `AC ${it.armor.baseAc}${it.armor.dexCap === null ? " + Dex" : it.armor.dexCap ? ` + Dex (max ${it.armor.dexCap})` : ""}${it.armor.stealthDisadvantage ? " · stealth disadvantage" : ""}`
@@ -357,9 +407,20 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
             return (
               <li key={i.uid} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
                 <span className="min-w-0 basis-full @lg:basis-0 @lg:flex-1">
-                  <span className="font-medium">{it?.name ?? i.name}</span>
+                  {mv ? (
+                    <button type="button" className="font-medium text-violet-700 hover:underline dark:text-violet-300" aria-expanded={open === i.uid} onClick={() => setOpen(open === i.uid ? null : i.uid)}>{mv.name}</button>
+                  ) : <span className="font-medium">{it?.name ?? i.name}</span>}
+                  {mv && <span className="ml-2 text-xs text-subtle">{mv.rarity}{mv.attunement ? " · requires attunement" : ""}{mv.item.source.book === "HOMEBREW" ? " · homebrew" : ""}</span>}
                   {detail && <span className="ml-2 text-xs text-subtle">{detail}</span>}
-                  {i.equipped && <Badge tone="green">Equipped</Badge>}
+                  {i.equipped && <Badge tone="green">{mv && !it ? "Worn" : "Equipped"}</Badge>}
+                  {i.attuned && <Badge tone="sky">Attuned</Badge>}
+                  {mv && open === i.uid && (
+                    <span className="mt-1 block rounded-md bg-raised-2 p-2 text-xs">
+                      <Prose text={mv.item.text} />
+                      {mv.attunement && !i.attuned && <span className="mt-1 block text-amber-700 dark:text-amber-300">Not attuned: it does nothing until you attune to it during a short rest.</span>}
+                      {!i.equipped && <span className="mt-1 block text-subtle">Its effects apply while you wear or wield it.</span>}
+                    </span>
+                  )}
                 </span>
                 {it?.weightLb ? <span className="text-xs text-subtle tabular-nums @max-lg:mr-auto">{+(it.weightLb * i.qty).toFixed(2)} lb.</span> : null}
                 <span className="flex items-center gap-1">
@@ -373,7 +434,11 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
                     const xi = x.item ? content.items.get(x.item) : undefined;
                     if (!i.equipped && ((it?.armor && xi?.armor) || (it?.shield && xi?.shield))) return { ...x, equipped: false };
                     return x;
-                  }))}>{i.equipped ? "Unequip" : "Equip"}</Button>
+                  }))}>{i.equipped ? (mv && !it ? "Take off" : "Unequip") : mv && !it ? "Wear" : "Equip"}</Button>
+                )}
+                {edit && mv?.attunement && (
+                  <Button variant="ghost" className="px-2 py-0.5 text-xs" disabled={!i.attuned && attunedCount >= 3} title={!i.attuned && attunedCount >= 3 ? "You can be attuned to at most 3 items" : undefined}
+                    onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, attuned: !x.attuned } : x)))}>{i.attuned ? "End attunement" : "Attune"}</Button>
                 )}
                 {edit && <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setInv((inv) => inv.filter((x) => x.uid !== i.uid))}>Remove</Button>}
               </li>
@@ -388,9 +453,20 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
           <label className="min-w-48 flex-1"><span className="text-xs text-muted">Add item (pick from the list or type your own)</span>
             <input className={inputCls} list="item-catalogue" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
           </label>
-          <datalist id="item-catalogue">{items.map((it) => <option key={it.id} value={it.name} />)}</datalist>
+          <datalist id="item-catalogue">
+            {items.map((it) => <option key={it.id} value={it.name} />)}
+            {magic.map((m) => <option key={`${m.magic}#${m.variant ?? ""}`} value={m.label}>{m.mi.source.book === "HOMEBREW" ? "homebrew magic item" : "magic item"}</option>)}
+          </datalist>
+          {bases.length > 1 && (
+            <label className="min-w-40"><span className="text-xs text-muted">Which {typedMagic!.mi.type === "armor" ? "armor" : "weapon"}?</span>
+              <Select aria-label="Base item" value={base} onChange={(e) => setBase(e.target.value)}>
+                <option value="">Choose…</option>
+                {bases.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </Select>
+            </label>
+          )}
           <label className="w-20"><span className="text-xs text-muted">Qty</span><input type="number" min={1} className={inputCls} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} /></label>
-          <Button type="submit" className="py-1.5">Add</Button>
+          <Button type="submit" className="py-1.5" disabled={bases.length > 1 && !base}>Add</Button>
         </form>
       )}
 

@@ -135,6 +135,26 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"homebrew_items": {
+                  Row: {
+                    "campaign_id": string,"created_at": string,"created_by": string,"data": NonNullable<Json>,"id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campaign_id": string,"created_at"?: string,"created_by"?: string,"data": NonNullable<Json>,"id": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "campaign_id"?: string,"created_at"?: string,"created_by"?: string,"data"?: NonNullable<Json>,"id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "homebrew_items_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"license_codes": {
                   Row: {
                     "campaign_id": string,"code": string,"created_at": string,"expires_at": string,"note": string | null,"redeemed_at": string | null,"redeemed_by": string | null,"revoked_at": string | null

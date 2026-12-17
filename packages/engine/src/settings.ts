@@ -46,4 +46,4 @@ export function normalizeSettings(raw: unknown): CampaignSettings {
   return merged;
 }
 
-export const bookAllowed = (s: CampaignSettings, book: string) => book === "PHB" || s.books.length === 0 || (s.books as string[]).includes(book);
+export const bookAllowed = (s: CampaignSettings, book: string) => ["PHB", "DMG", "MM", "HOMEBREW"].includes(book) || s.books.length === 0 || (s.books as string[]).includes(book);

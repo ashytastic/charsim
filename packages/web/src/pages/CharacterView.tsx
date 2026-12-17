@@ -18,7 +18,7 @@ export default function CharacterView() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const row = useCharacter(id);
-  const { content, isLoading, error } = useCampaignContent(row.data?.campaign?.settings);
+  const { content, isLoading, error } = useCampaignContent(row.data?.campaign);
   const role = mine.data?.find((m) => m.campaign.id === row.data?.campaign_id)?.role;
   const canEdit = !!row.data && !row.data.archived_at && (row.data.owner_id === session?.user.id || role === "dm" || !!profile.data?.is_admin);
   const { draft, update, state, error: saveError } = useCharacterDraft(row.data, !canEdit);

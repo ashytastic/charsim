@@ -1,7 +1,7 @@
 import type { Ability, Class, Effect, Feat, Item, Skill, SourceRef, Spell, Subclass } from "@dnd/schema";
 import { evaluateFormula, type FormulaScope } from "@dnd/schema/formula";
 import { classLevels, type CharacterData } from "./character.ts";
-import type { Content } from "./content.ts";
+import { magicItemView, type Content } from "./content.ts";
 import {
   ABILITY_NAMES, FULL_CASTER_SLOTS, PACT_SLOTS, PICKABLE_LANGUAGES, POINT_BUY_BUDGET, POINT_BUY_COST, STANDARD_ARRAY,
   modifier, multiclassCasterLevel, proficiencyBonus, singleClassCasterLevel, titleCase, type Progression,
@@ -298,19 +298,35 @@ export function derive(ch: CharacterData, content: Content): Derived {
   // ---------------- active buffs and debuffs from the living sheet (spells cast on the character, custom effects)
   for (const b of ch.play?.effects ?? []) walk(b.effects, `buff:${b.uid}`, { classLevel: 1, charLevel, origin: b.name, gainedAt: charLevel });
 
+  // ---------------- magic items: effects apply while worn/wielded, and attuned when the item needs it (DMG p. 136–138)
+  const magicBonus = new Map<string, { attackDamage?: number; ac?: number; spellAttackDc?: number }>();
+  let attunedCount = 0;
+  for (const inv of ch.inventory) {
+    const mv = magicItemView(content, inv);
+    if (!mv) continue;
+    if (inv.attuned && mv.attunement) attunedCount++;
+    if (mv.attunement && !inv.attuned) continue;
+    if (mv.bonus) magicBonus.set(inv.uid, mv.bonus);
+    if (inv.equipped) walk(mv.effects, `item:${inv.uid}`, { classLevel: 1, charLevel, origin: mv.name, gainedAt: charLevel });
+  }
+  if (attunedCount > 3) issues.push(`Attuned to ${attunedCount} magic items: the limit is 3.`);
+
   // ---------------- ability scores
   const base = { ...ch.abilities.base };
   const bonus: Record<Ability, number> = { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
   const max: Record<Ability, number> = { str: 20, dex: 20, con: 20, int: 20, wis: 20, cha: 20 };
+  /** "Your Strength score is 19 while you wear these" (Gauntlets of Ogre Power): no effect if it's already higher. */
+  const setTo: Partial<Record<Ability, number>> = {};
   for (const { e, key } of pending) {
     if (e.type === "ability-bonus") bonus[e.ability] += e.bonus;
     else if (e.type === "ability-bonus-choice") {
       for (const a of sel(key).slice(0, e.choose)) if (ABILITIES.includes(a as Ability)) bonus[a as Ability] += e.bonus;
     } else if (e.type === "ability-max") max[e.ability] = Math.max(max[e.ability], e.max);
+    else if (e.type === "ability-set") setTo[e.ability] = Math.max(setTo[e.ability] ?? 0, e.value);
   }
   if (customOrigin) sel("custom-origin").forEach((a, i) => { if (racialFixed[i] && ABILITIES.includes(a as Ability)) bonus[a as Ability] += racialFixed[i]!.bonus; });
   for (const c of choices) if (c.kind === "asi" && !c.selected.some((s) => s.startsWith("feat:"))) for (const a of c.selected) if (ABILITIES.includes(a as Ability)) bonus[a as Ability] += 1;
-  const score = Object.fromEntries(ABILITIES.map((a) => [a, Math.min(max[a], base[a] + bonus[a])])) as Record<Ability, number>;
+  const score = Object.fromEntries(ABILITIES.map((a) => [a, Math.max(setTo[a] ?? 0, Math.min(max[a], base[a] + bonus[a]))])) as Record<Ability, number>;
   const mod = Object.fromEntries(ABILITIES.map((a) => [a, modifier(score[a])])) as Record<Ability, number>;
   const scope = (ctx?: Ctx): FormulaScope => ({ level: charLevel, classLevel: ctx?.classLevel ?? charLevel, prof, mod, score, col: (ctx?.classId && classTables[ctx.classId]) || {} });
 
@@ -371,8 +387,11 @@ export function derive(ch: CharacterData, content: Content): Derived {
 
   // ---------------- equipment-dependent: armor, shield
   const equipped = ch.inventory.filter((i) => i.equipped && i.item).map((i) => ({ inv: i, item: content.items.get(i.item!) })).filter((x) => x.item);
-  const armor = equipped.find((x) => x.item!.armor)?.item;
-  const shield = equipped.find((x) => x.item!.shield)?.item;
+  const armorInv = equipped.find((x) => x.item!.armor), shieldInv = equipped.find((x) => x.item!.shield);
+  const armor = armorInv?.item;
+  const shield = shieldInv?.item;
+  const magicAc = (magicBonus.get(armorInv?.inv.uid ?? "")?.ac ?? 0) + (magicBonus.get(shieldInv?.inv.uid ?? "")?.ac ?? 0);
+  const magicSpell = Math.max(0, ...ch.inventory.filter((i) => i.equipped).map((i) => magicBonus.get(i.uid)?.spellAttackDc ?? 0));
 
   // ---------------- collect simple effects
   const notes: Derived["notes"] = [], conditional: Derived["conditional"] = [], advantages: string[] = [];
@@ -531,8 +550,8 @@ export function derive(ch: CharacterData, content: Content): Derived {
     }
   }
   const bestAc = acOptions.reduce((a, b) => (b.value > a.value ? b : a));
-  let acValue = bestAc.value + (shield?.shield?.acBonus ?? 0) + acBonus;
-  let acFormula = bestAc.formula + (shield ? ` + shield ${shield.shield!.acBonus}` : "") + (acBonus ? ` ${acBonus < 0 ? "−" : "+"} ${Math.abs(acBonus)}` : "");
+  let acValue = bestAc.value + (shield?.shield?.acBonus ?? 0) + acBonus + magicAc;
+  let acFormula = bestAc.formula + (shield ? ` + shield ${shield.shield!.acBonus}` : "") + (magicAc ? ` + ${magicAc} magic` : "") + (acBonus ? ` ${acBonus < 0 ? "−" : "+"} ${Math.abs(acBonus)}` : "");
   if (acMin > acValue) { acValue = acMin; acFormula = `at least ${acMin}`; }
 
   // ---------------- spellcasting
@@ -552,7 +571,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
       : (FULL_CASTER_SLOTS[singleClassCasterLevel(sc.progression, cv.level) - 1]?.length ?? 0);
     casters.push({
       id: cv.id, classId: cv.id, name: sub?.spellcasting ? `${cv.name} (${sub.name})` : cv.name, ability: sc.ability,
-      dc: 8 + prof + abilityMod + (bonuses["spell-dc"] ?? 0), attack: prof + abilityMod + (bonuses["spell-attack"] ?? 0),
+      dc: 8 + prof + abilityMod + (bonuses["spell-dc"] ?? 0) + magicSpell, attack: prof + abilityMod + (bonuses["spell-attack"] ?? 0) + magicSpell,
       preparation, cantrips: sc.cantripsKnown?.[cv.level - 1] ?? 0,
       known: sc.spellsKnown ? Math.max(0, sc.spellsKnown[cv.level - 1]! - (knownFromSecrets[cv.id] ?? 0)) : undefined,
       prepared: sc.preparedFormula ? Math.max(1, Math.floor(evaluateFormula(sc.preparedFormula, s))) : undefined,
@@ -594,15 +613,16 @@ export function derive(ch: CharacterData, content: Content): Derived {
     const ranged = w.kind === "ranged";
     const finesse = w.properties.includes("finesse");
     const ab: Ability = ranged ? "dex" : finesse && mod.dex > mod.str ? "dex" : "str";
-    const atkBonus = mod[ab] + (weaponProf(it) ? prof : 0) + (bonuses.attack ?? 0) + (bonuses[ranged ? "ranged-attack" : "melee-attack"] ?? 0);
-    const dmgBonus = mod[ab] + (bonuses.damage ?? 0) + (bonuses[ranged ? "ranged-damage" : "melee-damage"] ?? 0);
+    const plus = magicBonus.get(inv.uid)?.attackDamage ?? 0;
+    const atkBonus = mod[ab] + (weaponProf(it) ? prof : 0) + (bonuses.attack ?? 0) + (bonuses[ranged ? "ranged-attack" : "melee-attack"] ?? 0) + plus;
+    const dmgBonus = mod[ab] + (bonuses.damage ?? 0) + (bonuses[ranged ? "ranged-damage" : "melee-damage"] ?? 0) + plus;
     const dice = w.damage?.dice ?? "1";
     const fmt = (d: string) => (d === "1" ? `${Math.max(0, 1 + dmgBonus)}` : `${d}${dmgBonus ? (dmgBonus > 0 ? " + " : " − ") + Math.abs(dmgBonus) : ""}`);
     const notesW: string[] = [];
     if (w.versatile) notesW.push(`two-handed ${fmt(w.versatile)}`);
     if (w.range) notesW.push(`range ${w.range.normal}/${w.range.long} ft.`);
     if (!weaponProf(it)) notesW.push("not proficient");
-    attacks.push({ uid: inv.uid, name: it.name, bonus: atkBonus, damage: fmt(dice), type: w.damage?.type, notes: notesW });
+    attacks.push({ uid: inv.uid, name: magicItemView(content, inv)?.name ?? it.name, bonus: atkBonus, damage: fmt(dice), type: w.damage?.type, notes: notesW });
   }
   attacks.push({ uid: "unarmed", name: "Unarmed strike", bonus: mod.str + prof + (bonuses.attack ?? 0) + (bonuses["melee-attack"] ?? 0), damage: `${Math.max(0, 1 + mod.str)}`, type: "bludgeoning", notes: [] });
 

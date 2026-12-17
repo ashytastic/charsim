@@ -22,7 +22,7 @@ export default function LevelUp() {
   const profile = useProfile();
   const mine = useMyCampaigns();
   const row = useCharacter(id);
-  const { content, settings, isLoading, error } = useCampaignContent(row.data?.campaign?.settings);
+  const { content, settings, isLoading, error } = useCampaignContent(row.data?.campaign);
   const original = useMemo(() => normalizeCharacter(row.data?.data), [row.data?.data]);
   const [data, setData] = useState<CharacterData | null>(null);
   const [saving, setSaving] = useState(false);

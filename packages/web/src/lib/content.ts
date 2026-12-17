@@ -31,12 +31,27 @@ export function useAvailableBooks() {
   return useMemo(() => [...new Set((rows.data ?? []).map((r) => r.book))].sort(), [rows.data]);
 }
 
-export function useCampaignContent(rawSettings: unknown) {
+/** A campaign's homebrew magic items (made by its DM with the questionnaire), as content rows. */
+export function useHomebrewRows(campaignId: string | undefined) {
+  return useQuery({
+    queryKey: ["homebrew", campaignId],
+    enabled: !!campaignId,
+    queryFn: async (): Promise<ContentRow[]> => {
+      const { data, error } = await supabase.from("homebrew_items").select("id, data").eq("campaign_id", campaignId!).order("id");
+      if (error) throw new Error(error.message);
+      return data.map((r) => ({ book: "HOMEBREW", collection: "magic-items", id: r.id, data: r.data }));
+    },
+  });
+}
+
+/** Rules content for one campaign: its allowed books plus its homebrew items. */
+export function useCampaignContent(campaign: { id: string; settings: unknown } | null | undefined) {
   const rows = useContentRows();
-  const key = JSON.stringify(rawSettings ?? {});
+  const homebrew = useHomebrewRows(campaign?.id);
+  const key = JSON.stringify(campaign?.settings ?? {});
   const settings: CampaignSettings = useMemo(() => normalizeSettings(JSON.parse(key)), [key]);
-  const content = useMemo(() => (rows.data ? new Content(rows.data, settings) : undefined), [rows.data, settings]);
-  return { content, settings, isLoading: rows.isLoading, error: rows.error };
+  const content = useMemo(() => (rows.data ? new Content([...rows.data, ...(homebrew.data ?? [])], settings) : undefined), [rows.data, homebrew.data, settings]);
+  return { content, settings, isLoading: rows.isLoading || homebrew.isLoading, error: rows.error ?? homebrew.error };
 }
 
 export const BOOK_NAMES: Record<string, string> = {

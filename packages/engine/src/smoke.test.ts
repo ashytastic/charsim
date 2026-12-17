@@ -179,3 +179,35 @@ describe.skipIf(!hasContent)("living sheet: carrying, exhaustion, conditions", (
     expect(make("human", "none", { conditions: ["grappled"] }).speed.walk).toBe(0);
   });
 });
+
+describe.skipIf(!hasContent)("magic items (DMG p. 136–138)", () => {
+  const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
+  const fighter = (inventory: CharacterData["inventory"]) => {
+    const ch = emptyCharacter();
+    ch.race = { id: "human" }; ch.background = "soldier"; ch.levels = [{ class: "fighter" }];
+    ch.abilities.base = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+    ch.inventory = inventory;
+    return derive(ch, content);
+  };
+  it("Gauntlets of Ogre Power set Strength to 19, but only while worn and attuned", () => {
+    expect(fighter([{ uid: "g", magic: "gauntlets-of-ogre-power", qty: 1, equipped: true, attuned: true }]).abilities.str.score).toBe(19);
+    expect(fighter([{ uid: "g", magic: "gauntlets-of-ogre-power", qty: 1, equipped: true }]).abilities.str.score).toBe(11);
+  });
+  it("Cloak of Protection: +1 AC and saving throws", () => {
+    const plain = fighter([]);
+    const cloak = fighter([{ uid: "c", magic: "cloak-of-protection", qty: 1, equipped: true, attuned: true }]);
+    expect([cloak.ac.value, cloak.abilities.wis.save]).toEqual([plain.ac.value + 1, plain.abilities.wis.save + 1]);
+  });
+  it("+2 longsword adds to attack and damage; +1 shield adds to AC", () => {
+    const plain = fighter([{ uid: "w", item: "longsword", qty: 1 }, { uid: "s", item: "shield", qty: 1, equipped: true }]);
+    const magic = fighter([{ uid: "w", item: "longsword", magic: "weapon-plus", variant: "weapon-plus-2", qty: 1 }, { uid: "s", item: "shield", magic: "shield-plus", variant: "shield-plus-1", qty: 1, equipped: true }]);
+    const a = (d: typeof plain) => d.attacks.find((x) => x.uid === "w")!;
+    expect(a(magic).bonus).toBe(a(plain).bonus + 2);
+    expect(a(magic).name).toMatch(/\+2/);
+    expect(magic.ac.value).toBe(plain.ac.value + 1);
+  });
+  it("more than 3 attuned items is flagged", () => {
+    const four = ["cloak-of-protection", "gauntlets-of-ogre-power", "cloak-of-protection", "cloak-of-protection"].map((m, i) => ({ uid: `a${i}`, magic: m, qty: 1, attuned: true }));
+    expect(fighter(four).issues.some((x) => /limit is 3/.test(x))).toBe(true);
+  });
+});
