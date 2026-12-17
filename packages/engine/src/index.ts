@@ -6,3 +6,5 @@ export * from "./derive.ts";
 export * from "./equipment.ts";
 export * from "./spells.ts";
 export * from "./forms.ts";
+export * from "./encounters.ts";
+export * from "./merge.ts";

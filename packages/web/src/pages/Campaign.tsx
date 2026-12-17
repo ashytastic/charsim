@@ -58,6 +58,7 @@ export default function Campaign() {
         <Badge tone={isDm ? "red" : "stone"}>{isDm ? "You are the DM" : "Player"}</Badge>
         {(isDm || profile.data?.is_admin) && (
           <span className="ml-auto flex gap-4 text-sm">
+            <Link to={`/campaign/${id}/encounters`} className="text-accent hover:underline">Encounters</Link>
             <Link to={`/campaign/${id}/homebrew`} className="text-accent hover:underline">Homebrew items</Link>
             <Link to={`/campaign/${id}/settings`} className="text-accent hover:underline">Campaign settings</Link>
           </span>
