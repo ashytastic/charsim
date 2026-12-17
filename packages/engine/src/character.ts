@@ -1,5 +1,6 @@
 import type { Ability, Effect } from "@dnd/schema";
 import type { AbilityMethod } from "./settings.ts";
+import type { Companion, WildShapeState } from "./forms.ts";
 
 export type Coins = { cp: number; sp: number; ep: number; gp: number; pp: number };
 
@@ -67,6 +68,8 @@ export type PlayState = {
   turn?: TurnState;
   /** Effects this character put on others (party members or enemies), so ending concentration can end them. */
   cast?: CastRecord[];
+  /** Wild Shape in progress. */
+  form?: WildShapeState;
 };
 
 export type TurnState = { active: boolean; round: number; init?: number; moved: number; dash: number; difficult: boolean; action: boolean; bonus: boolean; reaction: boolean };
@@ -116,6 +119,8 @@ export type CharacterData = {
   spells: Record<string, { known: string[]; prepared: string[] }>;
   equipment: { mode?: "packages" | "gold"; picks: Record<string, number>; anyOf: Record<string, string>; gold?: number; applied?: boolean };
   inventory: InventoryItem[];
+  /** Familiars, steeds, a Beast Master's beast, mounts… */
+  companions?: Companion[];
   coins: Coins;
   customAttacks: CustomAttack[];
   play: PlayState;

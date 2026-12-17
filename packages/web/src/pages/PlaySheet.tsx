@@ -9,14 +9,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Effect } from "@dnd/schema";
 import {
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
-  newUid, normalizeSettings, XP_FOR_LEVEL, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
+  newUid, normalizeSettings, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
+  type Companion, type CompanionKind, type CreatureView, type WildShapeState, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
 } from "@dnd/engine";
 import { useAuth } from "../lib/auth";
 import { useCharacter, useCharacterDraft, type Draft } from "../lib/characters";
 import type { Json } from "../lib/database.types";
 import { SaveIndicator } from "./builder/Builder";
 import { supabase } from "../lib/supabase";
-import { useCampaignContent } from "../lib/content";
+import { useCampaignContent, useMonsters } from "../lib/content";
 import { rollDie } from "../lib/dice";
 import { Badge, Button, Card, Disclosure, ErrorText, Prose, Select, Source, Spinner } from "../components/ui";
 import { Backpack, Pips, ProfDot, ordinal } from "../components/Summary";
@@ -36,6 +37,8 @@ type Proto = {
   effects: ActiveEffect[];
   /** Spells/effects this character put on others: party members or enemies. */
   cast: CastRecord[];
+  /** Wild Shape in progress. */
+  form?: WildShapeState;
 };
 
 type Target = { kind: "self" } | { kind: "ally"; id: string; name: string } | { kind: "enemy" } | { kind: "none" };
@@ -77,7 +80,7 @@ const NEW_TURN: Turn = { active: false, round: 0, moved: 0, dash: 0, difficult: 
 const CONDITIONS = ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"];
 
 const PANELS = [
-  ["skills", "Skills"], ["buffs", "Buffs"], ["spells", "Spells"], ["backpack", "Backpack"], ["features", "Features & traits"],
+  ["skills", "Skills"], ["buffs", "Buffs"], ["spells", "Spells"], ["backpack", "Backpack"], ["wildshape", "Wild Shape"], ["companions", "Companions"], ["features", "Features & traits"],
   ["proficiencies", "Proficiencies & languages"], ["defenses", "Defenses"], ["personality", "Backstory & personality"], ["notes", "Notes"],
 ] as const;
 type PanelId = (typeof PANELS)[number][0];
@@ -193,7 +196,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   const p: Proto = {
     hp: Math.min(data.play.hp ?? d.hp.max, d.hp.max), temp: data.play.tempHp ?? 0, hitDiceUsed: data.play.hitDiceUsed ?? {},
     death: data.play.deathSaves ?? { ok: 0, fail: 0 }, conditions: data.play.conditions ?? [], exhaustion: data.play.exhaustion ?? 0,
-    concentration: data.play.concentration, notes: notes ?? notesQ.data ?? "", turn: data.play.turn ?? NEW_TURN, effects, cast: data.play.cast ?? [],
+    concentration: data.play.concentration, notes: notes ?? notesQ.data ?? "", turn: data.play.turn ?? NEW_TURN, effects, cast: data.play.cast ?? [], form: data.play.form,
   };
   const live = useRef({ remote, notes: p.notes, max: d.hp.max });
   live.current = { remote, notes: p.notes, max: d.hp.max };
@@ -204,7 +207,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     const prev: Proto = {
       hp: Math.min(pl.hp ?? L.max, L.max), temp: pl.tempHp ?? 0, hitDiceUsed: pl.hitDiceUsed ?? {}, death: pl.deathSaves ?? { ok: 0, fail: 0 },
       conditions: pl.conditions ?? [], exhaustion: pl.exhaustion ?? 0, concentration: pl.concentration, notes: L.notes,
-      turn: pl.turn ?? NEW_TURN, effects: [...(pl.effects ?? []), ...L.remote], cast: pl.cast ?? [],
+      turn: pl.turn ?? NEW_TURN, effects: [...(pl.effects ?? []), ...L.remote], cast: pl.cast ?? [], form: pl.form,
     };
     const next = fn(prev);
     if (next.notes !== prev.notes) saveNotes(next.notes);
@@ -217,7 +220,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     if (ended.length) void supabase.from("character_effects").delete().eq("from_character_id", id).in("effect->>castUid", ended);
     return { ...dr, data: { ...dr.data, play: {
       ...pl, hp: next.hp, tempHp: next.temp, hitDiceUsed: next.hitDiceUsed, deathSaves: next.death, conditions: next.conditions,
-      exhaustion: next.exhaustion, concentration: next.concentration, turn: next.turn, effects: next.effects.filter((e) => !e.remoteId), cast: next.cast,
+      exhaustion: next.exhaustion, concentration: next.concentration, turn: next.turn, effects: next.effects.filter((e) => !e.remoteId), cast: next.cast, form: next.form,
     } } };
   });
   useEffect(() => { if (data.play.hp !== undefined && data.play.hp > d.hp.max) setP((x) => ({ ...x, hp: d.hp.max })); }, [d.hp.max, data.play.hp]);
@@ -360,7 +363,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   const tablet = useMedia("(min-width: 48rem)");
   const desktop = useMedia("(min-width: 80rem)");
   // Notes are the player's own: hidden from a DM or admin who opens the sheet.
-  const panels = PANELS.filter(([k]) => (k !== "spells" || d.casters.length > 0 || d.innateSpells.length > 0) && (k !== "notes" || isOwner));
+  const panels = PANELS.filter(([k]) => (k !== "spells" || d.casters.length > 0 || d.innateSpells.length > 0) && (k !== "notes" || isOwner) && (k !== "wildshape" || !!wildShapeLimits(d)));
   const [slots, setSlots] = useState<[PanelId, PanelId | ""]>(() => {
     try { const s = JSON.parse(localStorage.getItem("sheet:panels") ?? ""); if (Array.isArray(s)) return s as [PanelId, PanelId | ""]; } catch { /* default */ }
     return ["skills", "backpack"];
@@ -387,6 +390,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
         <div className="min-w-0 space-y-4">
           <Header name={name} d={d} base={base} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} xpRule={xpRule} edit={edit} />
           <Rolling physical={physical} setPhysical={setDice} mode={mode} setMode={setMode} />
+          {p.form && <FormCard d={d} p={p} setP={setP} dice={dice} />}
           <TurnCard d={d} p={p} setP={setP} dice={dice} />
           <Abilities d={d} base={base} p={p} dice={dice} />
           <Actions d={d} base={base} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} />
@@ -456,11 +460,35 @@ function DiceMark({ p, kind }: { p: Proto; kind: RollKind }) {
 function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule, edit }: { name: string; d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay; openBuffs: () => void; xpRule: boolean; edit: Edit }) {
   const [amt, setAmt] = useState("");
   const n = Math.max(0, Math.floor(Number(amt) || 0));
+  const monsters = useMonsters(!!p.form);
+  const formMonster = p.form ? monsters.data?.find((m) => m.id === p.form!.monster) : undefined;
+  const fv = formMonster ? creatureView(formMonster, { mode: "wild-shape", d }) : undefined;
   const damage = () => {
     if (!n) return;
-    const fromTemp = Math.min(p.temp, n), rest = n - fromTemp;
+    const fromTemp = Math.min(p.temp, n);
+    let rest = n - fromTemp;
+    const lines: Line[] = [];
+    // Wild Shape (PHB p. 67): the beast's hit points go first; at 0 you revert and the excess carries over
+    let form = p.form;
+    if (form && fv) {
+      const toForm = Math.min(form.hp, rest);
+      const left = form.hp - toForm;
+      rest -= toForm;
+      lines.push(info(`${fv.name} form`, `${toForm} damage · ${left}/${fv.hpMax} HP left`));
+      if (left === 0) { lines.push(info("You revert", rest ? `${rest} damage carries over to your normal form` : "Back in your normal form")); form = undefined; }
+      else form = { ...form, hp: left };
+      if (!rest) {
+        const r = p.concentration ? dice.d20(`Concentration save (DC ${Math.max(10, Math.floor(n / 2))})`, (fv.abilities.con.save), "save") : undefined;
+        let endConc = false;
+        if (r) { if (r.line.total !== undefined) { endConc = r.line.total < Math.max(10, Math.floor(n / 2)); r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; } lines.push(r.line); }
+        setP((x) => { const y = { ...x, temp: x.temp - fromTemp, form }; return endConc ? dropConc(y) : y; });
+        dice.toast("Damage", lines);
+        setAmt("");
+        return;
+      }
+    }
     const hp = Math.max(0, p.hp - rest), overflow = rest - p.hp;
-    const lines: Line[] = [info("Damage taken", `${n}${fromTemp ? ` (${fromTemp} from temporary HP)` : ""} · ${hp}/${d.hp.max} HP left`)];
+    lines.push(info("Damage taken", `${n}${fromTemp ? ` (${fromTemp} from temporary HP)` : ""} · ${hp}/${d.hp.max} HP left`));
     let endConc = false;
     if (p.hp > 0 && hp === 0 && overflow >= d.hp.max) lines.push(info("Instant death", `${overflow} damage left over is at least your hit point maximum`));
     else if (p.hp > 0 && hp === 0) lines.push(info("Down", "You fall unconscious and start making death saves"));
@@ -471,12 +499,18 @@ function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule
       if (r.line.total !== undefined) { endConc = r.line.total < dc; r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; }
       lines.push(r.line);
     }
-    setP((x) => { const y = { ...x, temp: x.temp - fromTemp, hp, death: x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death }; return endConc || (hp === 0 && x.concentration) ? dropConc(y) : y; });
+    setP((x) => { const y = { ...x, form: hp === 0 ? undefined : form, temp: x.temp - fromTemp, hp, death: x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death }; return endConc || (hp === 0 && x.concentration) ? dropConc(y) : y; });
     dice.toast("Damage", lines);
     setAmt("");
   };
   const heal = () => {
     if (!n) return;
+    if (p.form && fv) {
+      setP((x) => (x.form ? { ...x, form: { ...x.form, hp: Math.min(fv.hpMax, x.form.hp + n) } } : x));
+      dice.toast("Healing", [info(`${fv.name} form healed`, `${n} · ${Math.min(fv.hpMax, p.form.hp + n)}/${fv.hpMax} HP`)]);
+      setAmt("");
+      return;
+    }
     setP((x) => ({ ...x, hp: Math.min(d.hp.max, x.hp + n), death: { ok: 0, fail: 0 } }));
     dice.toast("Healing", [info("Healed", `${n} · ${Math.min(d.hp.max, p.hp + n)}/${d.hp.max} HP`)]);
     setAmt("");
@@ -487,7 +521,8 @@ function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule
     dice.toast("Temporary hit points", [info("Temporary HP", n > p.temp ? `${n}${p.temp ? ` (replaces ${p.temp})` : ""}` : `Kept your ${p.temp}: they don't stack`)]);
     setAmt("");
   };
-  const pct = Math.round((p.hp / Math.max(1, d.hp.max)) * 100);
+  const shownHp = p.form && fv ? p.form.hp : p.hp, shownMax = p.form && fv ? fv.hpMax : d.hp.max;
+  const pct = Math.round((shownHp / Math.max(1, shownMax)) * 100);
   const immune = new Set(d.defenses.conditionImmunities.map((c) => c.toLowerCase()));
 
   return (
@@ -502,10 +537,11 @@ function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule
         {/* hit points */}
         <div className="rounded-md border border-line p-3">
           <div className="flex items-baseline justify-between">
-            <span className="text-xs text-subtle">Hit points</span>
+            <span className="text-xs text-subtle">{p.form && fv ? `Hit points: ${fv.name} form` : "Hit points"}</span>
             {p.temp > 0 && <span className="text-xs font-medium text-sky-600 dark:text-sky-400">+{p.temp} temporary</span>}
           </div>
-          <div className="text-3xl font-semibold tabular-nums">{p.hp}<span className={`text-lg ${tone(d.hp.max, base.hp.max) || "text-subtle"}`}> / {d.hp.max}</span></div>
+          <div className={`text-3xl font-semibold tabular-nums ${p.form && fv ? "text-emerald-700 dark:text-emerald-300" : ""}`}>{shownHp}<span className={`text-lg ${p.form && fv ? "text-subtle" : tone(d.hp.max, base.hp.max) || "text-subtle"}`}> / {shownMax}</span></div>
+          {p.form && fv && <p className="text-xs text-subtle">Your own hit points: {p.hp}/{d.hp.max}, waiting underneath</p>}
           <div className="mt-1 h-1.5 overflow-hidden rounded bg-raised-2" aria-hidden="true">
             <div className={`h-full ${pct > 50 ? "bg-green-600" : pct > 25 ? "bg-amber-500" : "bg-accent-solid"}`} style={{ width: `${pct}%` }} />
           </div>
@@ -521,9 +557,10 @@ function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule
 
         <div className="space-y-3">
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-            <Stat label="Armor class" tone={tone(d.ac.value, base.ac.value)}>{d.ac.value}</Stat>
-            <Stat label="Initiative" onClick={() => dice.check("Initiative", d.initiative)} title="Roll initiative" tone={tone(d.initiative, base.initiative)}>{signed(d.initiative)}<DiceMark p={p} kind="check" /></Stat>
-            <Stat label="Speed" tone={tone(d.speed.walk, base.speed.walk)}>{d.speed.walk}<span className="text-sm font-normal text-subtle"> ft.</span></Stat>
+            {fv ? <Stat label="Armor class" tone="text-emerald-700 dark:text-emerald-300" title={`${fv.name} form`}>{fv.ac}</Stat> : <Stat label="Armor class" tone={tone(d.ac.value, base.ac.value)}>{d.ac.value}</Stat>}
+            {fv ? (() => { const init = d.initiative - d.abilities.dex.mod + fv.abilities.dex.mod; return <Stat label="Initiative" onClick={() => dice.check("Initiative", init)} title={`Roll initiative (${fv.name} Dexterity)`} tone="text-emerald-700 dark:text-emerald-300">{signed(init)}<DiceMark p={p} kind="check" /></Stat>; })()
+              : <Stat label="Initiative" onClick={() => dice.check("Initiative", d.initiative)} title="Roll initiative" tone={tone(d.initiative, base.initiative)}>{signed(d.initiative)}<DiceMark p={p} kind="check" /></Stat>}
+            {fv ? <Stat label="Speed" tone="text-emerald-700 dark:text-emerald-300" title={`${fv.name} form`}>{fv.speed.walk}<span className="text-sm font-normal text-subtle"> ft.</span></Stat> : <Stat label="Speed" tone={tone(d.speed.walk, base.speed.walk)}>{d.speed.walk}<span className="text-sm font-normal text-subtle"> ft.</span></Stat>}
             <Stat label="Proficiency">{signed(d.prof)}</Stat>
             <Stat label="Hit dice">{Object.entries(d.hp.hitDice).map(([k, v]) => <span key={k} className="block text-base leading-tight">{v - (p.hitDiceUsed[k] ?? 0)}/{v} {k}</span>)}</Stat>
           </div>
@@ -585,6 +622,191 @@ function XpField({ d, data, edit, dice }: { d: Derived; data: CharacterData; edi
         className="w-20 rounded-md border border-line-strong bg-surface px-2 py-1 text-sm tabular-nums" />
       <Button type="submit" variant="secondary" className="px-2 py-1 text-xs">Add</Button>
     </form>
+  );
+}
+
+// ------------------------------------------------------------------ creatures: Wild Shape forms and companions
+
+const ABBR: Record<string, string> = { str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA" };
+const speedText = (sp: CreatureView["speed"]) => [`${sp.walk} ft.`, sp.fly && `fly ${sp.fly} ft.${sp.hover ? " (hover)" : ""}`, sp.swim && `swim ${sp.swim} ft.`, sp.climb && `climb ${sp.climb} ft.`, sp.burrow && `burrow ${sp.burrow} ft.`].filter(Boolean).join(", ");
+
+/** A creature's stat block with clickable rolls; HP tracking when `hp`/`setHp` are given. */
+function CreatureBlock({ v, dice, hp, setHp, rollKind }: { v: CreatureView; dice: Dice; hp?: number; setHp?: (n: number) => void; rollKind?: boolean }) {
+  const [amt, setAmt] = useState("");
+  const n = Math.max(0, Math.floor(Number(amt) || 0));
+  const attack = (a: CreatureView["attacks"][number]) => {
+    const hit = dice.d20("To hit", a.toHit, rollKind ? "attack" : undefined);
+    const crit = hit.nat === 20;
+    dice.toast(`${v.name}: ${a.name}`, [hit.line, dice.damage(crit ? "Damage (critical)" : "Damage", a.damage, crit, a.type)]);
+  };
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span><span className="text-xs text-subtle">AC </span><strong className="tabular-nums">{v.ac}</strong>{v.acNote && <span className="text-xs text-subtle"> ({v.acNote})</span>}</span>
+        {hp !== undefined && <span><span className="text-xs text-subtle">HP </span><strong className="tabular-nums">{hp}</strong><span className="text-subtle"> / {v.hpMax}</span></span>}
+        <span><span className="text-xs text-subtle">Speed </span>{speedText(v.speed)}</span>
+      </div>
+      {setHp && hp !== undefined && (
+        <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (n) { setHp(Math.max(0, hp - n)); dice.toast(v.name, [info("Damage", `${n} · ${Math.max(0, hp - n)}/${v.hpMax} HP${hp - n <= 0 ? " · drops to 0" : ""}`)]); setAmt(""); } }}>
+          <input type="number" min={0} inputMode="numeric" aria-label={`${v.name} damage or healing`} placeholder="0" value={amt} onChange={(e) => setAmt(e.target.value)} className="w-16 rounded-md border border-line-strong bg-surface px-2 py-1 text-sm tabular-nums" />
+          <Button type="submit" variant="danger" className="px-2 py-0.5 text-xs">Damage</Button>
+          <Button type="button" variant="secondary" className="px-2 py-0.5 text-xs" onClick={() => { if (n) { setHp(Math.min(v.hpMax, hp + n)); dice.toast(v.name, [info("Healed", `${n} · ${Math.min(v.hpMax, hp + n)}/${v.hpMax} HP`)]); setAmt(""); } }}>Heal</Button>
+        </form>
+      )}
+      <div className="grid grid-cols-6 gap-1 text-center">
+        {ABILITIES.map((a) => (
+          <div key={a} className="rounded border border-line py-1">
+            <button type="button" className="block w-full text-xs text-subtle hover:text-accent" title={`${ABILITY_NAMES[a]} check`} onClick={() => dice.check(`${v.name}: ${ABILITY_NAMES[a]} check`, v.abilities[a].mod, rollKind ? "check" : undefined)}>{ABBR[a]}</button>
+            <span className="block font-semibold tabular-nums">{v.abilities[a].score}</span>
+            <button type="button" className={`block w-full text-xs tabular-nums hover:text-accent ${v.abilities[a].saveProf ? "font-semibold text-accent" : "text-subtle"}`} title={`${ABILITY_NAMES[a]} saving throw`} onClick={() => dice.check(`${v.name}: ${ABILITY_NAMES[a]} save`, v.abilities[a].save, rollKind ? "save" : undefined)}>save {signed(v.abilities[a].save)}</button>
+          </div>
+        ))}
+      </div>
+      {Object.keys(v.skills).length > 0 && (
+        <p className="flex flex-wrap gap-x-3 text-xs">
+          <span className="text-subtle">Skills</span>
+          {(Object.entries(v.skills) as [string, number][]).map(([k, b]) => <button key={k} type="button" className="hover:text-accent" onClick={() => dice.check(`${v.name}: ${titleCase(k)}`, b, rollKind ? "check" : undefined)}>{titleCase(k)} {signed(b)}</button>)}
+        </p>
+      )}
+      {v.attacks.length > 0 && (
+        <ul className="divide-y divide-line">
+          {v.attacks.map((a) => (
+            <li key={a.name}>
+              <button type="button" className="flex w-full items-baseline gap-3 py-1 text-left hover:text-accent" onClick={() => attack(a)} title={a.text}>
+                <span className="font-medium">{a.name}</span><span className="ml-auto tabular-nums">{signed(a.toHit)}</span><span className="w-32 text-right tabular-nums text-muted">{a.damage} {a.type}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-subtle">{[v.senses, `passive Perception ${v.passive}`, v.languages !== "—" && `languages: ${v.languages}`, ...v.defenses].filter(Boolean).join(" · ")}</p>
+      {v.entries.length > 0 && (
+        <Disclosure summary={<span className="text-xs font-medium">Traits and other actions ({v.entries.length})</span>}>
+          <ul className="space-y-1.5 text-xs">{v.entries.map((e) => <li key={e.kind + e.name}><strong>{e.name}{e.kind === "reaction" ? " (reaction)" : ""}.</strong> {e.text}</li>)}</ul>
+        </Disclosure>
+      )}
+      {v.notes.length > 0 && <ul className="list-disc pl-4 text-xs text-muted">{v.notes.map((x) => <li key={x}>{x}</li>)}</ul>}
+    </div>
+  );
+}
+
+/** Shown in the main column while you are in Wild Shape. */
+function FormCard({ d, p, setP, dice }: { d: Derived; p: Proto; setP: SetP; dice: Dice }) {
+  const monsters = useMonsters(true);
+  const m = monsters.data?.find((x) => x.id === p.form!.monster);
+  if (!m) return <Card title="Wild Shape"><Spinner /></Card>;
+  const v = creatureView(m, { mode: "wild-shape", d });
+  const revert = () => { setP((x) => ({ ...x, form: undefined })); dice.toast("Wild Shape", [info("You revert", `Back to your normal form with ${p.hp}/${d.hp.max} HP`)]); };
+  return (
+    <Card title={<span>Wild Shape: <span className="text-emerald-700 dark:text-emerald-300">{v.name}</span></span>} actions={<Button variant="secondary" className="py-1" onClick={revert}>Revert (bonus action)</Button>}>
+      <CreatureBlock v={v} dice={dice} hp={p.form!.hp} setHp={(hp) => setP((x) => (x.form ? (hp <= 0 ? { ...x, form: undefined } : { ...x, form: { ...x.form, hp } }) : x))} rollKind />
+    </Card>
+  );
+}
+
+function WildShapePanel({ d, data, p, setP, setPlay, dice }: { d: Derived; data: CharacterData; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice }) {
+  const lim = wildShapeLimits(d)!;
+  const monsters = useMonsters(true);
+  const [q, setQ] = useState("");
+  const res = d.resources.find((r) => r.id === "druid/wild-shape");
+  const used = data.play.resourcesUsed["druid/wild-shape"] ?? 0;
+  const left = (res?.uses ?? 0) - used;
+  const options = monsters.data ? wildShapeOptions(monsters.data, lim) : [];
+  const shown = options.filter((m) => !q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 120);
+  const transform = (id: string) => {
+    const m = monsters.data!.find((x) => x.id === id)!;
+    const cost = lim.elemental && m.type === "elemental" ? 2 : 1;
+    if (left < cost) return;
+    const v = creatureView(m, { mode: "wild-shape", d });
+    setPlay((pl) => ({ ...pl, resourcesUsed: { ...pl.resourcesUsed, "druid/wild-shape": (pl.resourcesUsed["druid/wild-shape"] ?? 0) + cost } }));
+    setP((x) => ({ ...x, form: { monster: id, hp: v.hpMax } }));
+    dice.toast("Wild Shape", [info(`You become a ${m.name.toLowerCase()}`, `${v.hpMax} HP, AC ${v.ac} · ${lim.moon ? "bonus action" : "action"} · up to ${lim.hours} hour${lim.hours === 1 ? "" : "s"}`), info("Uses left", `${left - cost}/${res?.uses ?? 0}`)]);
+  };
+  return (
+    <Card title="Wild Shape">
+      <p className="text-sm">Beasts you have seen, up to <strong>CR {crText(lim.maxCr)}</strong>{!lim.swim ? ", no flying or swimming speed" : !lim.fly ? ", no flying speed" : ""}{lim.elemental ? "; elementals for two uses" : ""}. Up to {lim.hours} hour{lim.hours === 1 ? "" : "s"}.</p>
+      <p className="mt-1 text-sm">Uses left: <strong className="tabular-nums">{left}/{res?.uses ?? 0}</strong> <span className="text-xs text-subtle">(back after a short or long rest)</span></p>
+      {p.form && <p className="mt-2 rounded-md bg-emerald-50 px-2 py-1 text-sm text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">You are in beast form: see the Wild Shape card on the sheet.</p>}
+      <input type="search" aria-label="Search beasts" placeholder="Search beasts…" value={q} onChange={(e) => setQ(e.target.value)} className="mt-3 w-full rounded-md border border-line-strong bg-surface px-2 py-1.5 text-sm" />
+      {monsters.isLoading ? <Spinner /> : (
+        <ul className="mt-2 divide-y divide-line text-sm">
+          {shown.map((m) => (
+            <li key={m.id} className="flex items-center gap-2 py-1.5">
+              <span className="min-w-0 flex-1"><span className="font-medium">{m.name}</span> <span className="text-xs text-subtle">CR {crText(m.cr)} · {m.size} · AC {m.ac[0]!.value} · HP {m.hp.average} · {speedText(m.speed)}</span></span>
+              <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={left < (lim.elemental && m.type === "elemental" ? 2 : 1)} onClick={() => transform(m.id)}>Transform</Button>
+            </li>
+          ))}
+          {shown.length === 0 && <li className="py-2 text-muted">No beast matches.</li>}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function CompanionsPanel({ d, data, edit, dice }: { d: Derived; data: CharacterData; edit: Edit; dice: Dice }) {
+  const monsters = useMonsters(true);
+  const list = companionsOf(data);
+  const beastMaster = d.classes.some((c) => c.subclass?.id === "ranger/beast-master");
+  const [kind, setKind] = useState<CompanionKind>(beastMaster ? "beast" : "familiar");
+  const [pick, setPick] = useState("");
+  const [q, setQ] = useState("");
+  const [name, setName] = useState("");
+  const [type, setType] = useState<"celestial" | "fey" | "fiend">("fey");
+  const set = (fn: (l: Companion[]) => Companion[]) => edit.set((c) => ({ ...c, companions: fn(companionsOf(c)) }));
+  const options = monsters.data ? companionOptions(monsters.data, kind).filter((m) => kind !== "other" || !q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const spirit = kind === "familiar" || kind === "chain" || kind === "steed";
+  const add = () => {
+    if (!options.some((m) => m.id === pick)) return;
+    set((l) => [...l, { uid: newUid(), kind, monster: pick, name: name.trim() || undefined, type: spirit ? type : undefined }]);
+    setPick(""); setName("");
+  };
+  return (
+    <Card title={`Companions (${list.length})`}>
+      {monsters.isLoading && <Spinner />}
+      <ul className="space-y-3">
+        {list.map((c) => {
+          const m = monsters.data?.find((x) => x.id === c.monster);
+          if (!m) return null;
+          const v = creatureView(m, { mode: "companion", companion: c, d });
+          const hp = Math.min(c.hp ?? v.hpMax, v.hpMax);
+          return (
+            <li key={c.uid} className="rounded-md border border-line p-2">
+              <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                <span className="font-semibold">{v.name}</span>
+                <span className="text-xs text-subtle">{c.name ? `${m.name} · ` : ""}{COMPANION_KINDS[c.kind]}{c.type ? ` · ${c.type}` : ""}</span>
+                <Button variant="ghost" className="ml-auto px-2 py-0.5 text-xs" onClick={() => set((l) => l.filter((x) => x.uid !== c.uid))}>Remove</Button>
+              </div>
+              <CreatureBlock v={v} dice={dice} hp={hp} setHp={(n) => set((l) => l.map((x) => (x.uid === c.uid ? { ...x, hp: n } : x)))} />
+              {hp === 0 && spirit && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">It disappears at 0 hit points. Casting the spell again brings it back.
+                  <Button variant="ghost" className="ml-1 px-2 py-0.5 text-xs" onClick={() => set((l) => l.map((x) => (x.uid === c.uid ? { ...x, hp: undefined } : x)))}>Summon again</Button>
+                </p>
+              )}
+            </li>
+          );
+        })}
+        {list.length === 0 && !monsters.isLoading && <li className="text-sm text-muted">No companions yet.</li>}
+      </ul>
+
+      <form className="mt-4 space-y-2 border-t border-line pt-3" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <p className="text-sm font-medium">Add a companion</p>
+        <Select aria-label="Kind of companion" value={kind} onChange={(e) => { setKind(e.target.value as CompanionKind); setPick(""); }}>
+          {(Object.entries(COMPANION_KINDS) as [CompanionKind, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </Select>
+        {kind === "other" && <input type="search" aria-label="Search creatures" placeholder="Search creatures…" value={q} onChange={(e) => setQ(e.target.value)} className="w-full rounded-md border border-line-strong bg-surface px-2 py-1.5 text-sm" />}
+        <Select aria-label="Creature" value={pick} onChange={(e) => setPick(e.target.value)}>
+          <option value="">Choose a creature…</option>
+          {options.slice(0, 300).map((m) => <option key={m.id} value={m.id}>{m.name} (CR {crText(m.cr)})</option>)}
+        </Select>
+        {spirit && (
+          <Select aria-label="Creature type" value={type} onChange={(e) => setType(e.target.value as typeof type)}>
+            <option value="celestial">Celestial</option><option value="fey">Fey</option><option value="fiend">Fiend</option>
+          </Select>
+        )}
+        <input aria-label="Companion name" placeholder="Name (optional)" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-md border border-line-strong bg-surface px-2 py-1.5 text-sm" />
+        <Button type="submit" disabled={!pick}>Add companion</Button>
+      </form>
+    </Card>
   );
 }
 
@@ -927,6 +1149,8 @@ function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, ca
       </div>
     );
     case "features": return <FeaturesPanel d={d} />;
+    case "wildshape": return <WildShapePanel d={d} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} />;
+    case "companions": return <CompanionsPanel d={d} data={data} edit={edit} dice={dice} />;
     case "proficiencies": return (
       <Card title="Proficiencies & languages">
         <dl className="space-y-1.5 text-sm">

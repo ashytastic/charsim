@@ -3,6 +3,8 @@ import { Content, baseCandidates, carriedWeight } from "./content.ts";
 import { emptyCharacter, type CharacterData } from "./character.ts";
 import { derive } from "./derive.ts";
 import { spellOptions } from "./spells.ts";
+import { CHAIN_FORMS, FAMILIAR_FORMS, STEED_FORMS, companionOptions, creatureView, wildShapeLimits, wildShapeOptions } from "./forms.ts";
+import type { Monster } from "@dnd/schema";
 import { DEFAULT_SETTINGS } from "./settings.ts";
 import { autoPick, hasContent, loadRows } from "./load-test-content.ts";
 
@@ -245,5 +247,63 @@ describe.skipIf(!hasContent)("what a magic weapon or armor can be", () => {
   });
   it("every magic weapon and armor can be at least one item", () => {
     for (const mi of content.magicItems.values()) if (mi.type === "weapon" || mi.type === "armor") expect(baseCandidates(mi, content).length, mi.id).toBeGreaterThan(0);
+  });
+});
+
+describe.skipIf(!hasContent)("Wild Shape and companions (PHB pp. 66–69, 93, 107, 240)", () => {
+  const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
+  const rows = hasContent ? loadRows() : [];
+  const monsters = rows.filter((r) => r.collection === "monsters").map((r) => r.data as Monster);
+  const byId = (id: string) => monsters.find((m) => m.id === id)!;
+  const make = (cls: string, level: number, sub?: string) => {
+    const ch = emptyCharacter();
+    ch.race = { id: "human" }; ch.background = "acolyte"; ch.levels = Array.from({ length: level }, () => ({ class: cls }));
+    if (sub) ch.subclasses = { [cls]: sub };
+    ch.abilities.base = { str: 8, dex: 12, con: 14, int: 10, wis: 16, cha: 10 };
+    return derive(ch, content);
+  };
+  const ids = (d: ReturnType<typeof make>) => wildShapeOptions(monsters, wildShapeLimits(d)!).map((m) => m.id);
+
+  it("the Beast Shapes table matches the printed one", () => {
+    const text = content.classes.get("druid")!.features.find((f) => f.id === "druid/wild-shape")!.text;
+    expect(text).toContain("| 2nd | 1/4 | No flying or swimming speed | Wolf |");
+    expect(text).toContain("| 4th | 1/2 | No flying speed | Crocodile |");
+    expect(text).toContain("| 8th | 1 | — | Giant eagle |");
+    expect(text).toContain("half your druid level (rounded down)");
+  });
+  it("limits by druid level: wolf at 2, crocodile at 4, giant eagle at 8", () => {
+    expect(wildShapeLimits(make("fighter", 2))).toBeUndefined();
+    const d2 = ids(make("druid", 2)), d4 = ids(make("druid", 4)), d8 = ids(make("druid", 8));
+    expect(d2).toContain("wolf"); expect(d2).not.toContain("crocodile"); expect(d2).not.toContain("giant-eagle");
+    expect(d4).toContain("crocodile"); expect(d4).not.toContain("giant-eagle");
+    expect(d8).toContain("giant-eagle");
+    expect(wildShapeLimits(make("druid", 8))!.hours).toBe(4);
+  });
+  it("Circle of the Moon: CR 1 at 2nd level, level ÷ 3 from 6th, elementals at 10th", () => {
+    expect(wildShapeLimits(make("druid", 2, "druid/moon"))!.maxCr).toBe(1);
+    expect(wildShapeLimits(make("druid", 9, "druid/moon"))!.maxCr).toBe(3);
+    expect(ids(make("druid", 2, "druid/moon"))).toContain("brown-bear");
+    expect(ids(make("druid", 10, "druid/moon"))).toContain("fire-elemental");
+  });
+  it("in wild shape: the beast's body, your mind and proficiencies", () => {
+    const d = make("druid", 2);
+    const v = creatureView(byId("wolf"), { mode: "wild-shape", d });
+    expect([v.abilities.str.score, v.abilities.dex.score, v.abilities.con.score]).toEqual([12, 15, 12]);
+    expect([v.abilities.wis.score, v.abilities.int.score]).toEqual([d.abilities.wis.score, d.abilities.int.score]);
+    expect(v.abilities.wis.save).toBe(d.abilities.wis.save); // druid is proficient in Wisdom saves
+    expect([v.hpMax, v.ac, v.attacks[0]!.toHit]).toEqual([11, 13, 4]);
+  });
+  it("Ranger's Companion adds proficiency and has at least 4 × ranger level hit points", () => {
+    const d = make("ranger", 3, "ranger/beast-master");
+    const v = creatureView(byId("wolf"), { mode: "companion", companion: { uid: "c", kind: "beast", monster: "wolf" }, d });
+    expect([v.hpMax, v.ac, v.attacks[0]!.toHit, v.attacks[0]!.damage]).toEqual([12, 15, 6, "2d4+4"]);
+    expect(companionOptions(monsters, "beast").every((m) => m.cr <= 0.25 && m.type === "beast")).toBe(true);
+  });
+  it("familiar, chain and steed forms exist and are the printed ones", () => {
+    const ff = content.spells.get("find-familiar")!.text.toLowerCase(), fs = content.spells.get("find-steed")!.text.toLowerCase();
+    for (const id of FAMILIAR_FORMS) { expect(byId(id), id).toBeDefined(); expect(ff).toContain(id === "quipper" ? "fish (quipper)" : id === "frog" ? "frog (toad)" : id.replace(/-/g, " ")); }
+    for (const id of STEED_FORMS) { expect(byId(id), id).toBeDefined(); expect(fs).toContain(id); }
+    for (const id of CHAIN_FORMS) expect(byId(id), id).toBeDefined();
+    expect(companionOptions(monsters, "chain")).toHaveLength(FAMILIAR_FORMS.length + CHAIN_FORMS.length);
   });
 });

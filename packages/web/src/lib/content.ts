@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BUILDER_COLLECTIONS, Content, normalizeSettings, type CampaignSettings, type ContentRow } from "@dnd/engine";
+import type { Monster } from "@dnd/schema";
 import { supabase } from "./supabase";
 
 const PAGE = 1000;
@@ -60,3 +61,23 @@ export const BOOK_NAMES: Record<string, string> = {
   EEPC: "Elemental Evil Player's Companion", ERLW: "Eberron: Rising from the Last War", GGR: "Guildmasters' Guide to Ravnica",
   TTP: "The Tortle Package", EGW: "Explorer's Guide to Wildemount", DMG: "Dungeon Master's Guide", MM: "Monster Manual", WGE: "Wayfinder's Guide to Eberron",
 };
+
+/** Monster Manual stat blocks (Wild Shape forms, companions). Loaded only when a panel needs them. */
+export function useMonsters(enabled = true) {
+  return useQuery({
+    queryKey: ["monsters"],
+    enabled,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    queryFn: async (): Promise<Monster[]> => {
+      const out: Monster[] = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase.from("content").select("data").eq("collection", "monsters").order("id").range(from, from + PAGE - 1);
+        if (error) throw new Error(error.message);
+        out.push(...data.map((r) => r.data as unknown as Monster));
+        if (data.length < PAGE) break;
+      }
+      return out;
+    },
+  });
+}

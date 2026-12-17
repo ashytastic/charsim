@@ -5,3 +5,4 @@ export * from "./content.ts";
 export * from "./derive.ts";
 export * from "./equipment.ts";
 export * from "./spells.ts";
+export * from "./forms.ts";
