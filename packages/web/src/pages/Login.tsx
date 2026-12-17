@@ -3,6 +3,7 @@ import { Navigate } from "react-router";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { Button, Card, ErrorText, Field } from "../components/ui";
+import { ThemeToggle } from "../lib/theme";
 
 type Mode = "sign-in" | "sign-up" | "reset";
 
@@ -35,6 +36,7 @@ export default function Login() {
   const title = { "sign-in": "Sign in", "sign-up": "Create an account", reset: "Reset password" }[mode];
   return (
     <div className="mx-auto mt-16 max-w-sm px-4">
+      <ThemeToggle className="fixed top-3 right-3" />
       <h1 className="mb-6 text-center text-2xl font-bold">DnD Character Simulator</h1>
       <Card title={title}>
         <form onSubmit={submit} className="space-y-3">
@@ -45,21 +47,21 @@ export default function Login() {
               autoComplete={mode === "sign-up" ? "new-password" : "current-password"} hint={mode === "sign-up" ? "At least 8 characters." : undefined} />
           )}
           <ErrorText error={error} />
-          {notice && <p className="text-sm text-green-800">{notice}</p>}
+          {notice && <p className="text-sm text-green-800 dark:text-green-400">{notice}</p>}
           <Button type="submit" disabled={busy} className="w-full py-2">{busy ? "Please wait…" : title}</Button>
         </form>
         <div className="mt-4 flex justify-between text-sm">
           {mode === "sign-in" ? (
             <>
-              <button className="text-red-800 hover:underline" onClick={() => setMode("sign-up")}>Create an account</button>
-              <button className="text-stone-600 hover:underline" onClick={() => setMode("reset")}>Forgot password?</button>
+              <button className="text-accent hover:underline" onClick={() => setMode("sign-up")}>Create an account</button>
+              <button className="text-muted hover:underline" onClick={() => setMode("reset")}>Forgot password?</button>
             </>
           ) : (
-            <button className="text-red-800 hover:underline" onClick={() => setMode("sign-in")}>Back to sign in</button>
+            <button className="text-accent hover:underline" onClick={() => setMode("sign-in")}>Back to sign in</button>
           )}
         </div>
       </Card>
-      <p className="mt-4 text-center text-xs text-stone-500">You'll need a licence code from your admin to join a campaign.</p>
+      <p className="mt-4 text-center text-xs text-subtle">You'll need a licence code from your admin to join a campaign.</p>
     </div>
   );
 }

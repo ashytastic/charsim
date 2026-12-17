@@ -1,9 +1,68 @@
 @import "tailwindcss";
 
-@theme {
+/* Dark mode follows the .dark class on <html> (set before first paint by index.html; default dark). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Semantic colours: use these (bg-surface, text-muted, border-line…) instead of raw palette steps so both themes work. */
+:root {
+  --canvas: var(--color-stone-50);
+  --surface: var(--color-white);
+  --raised: var(--color-stone-100);
+  --raised-2: var(--color-stone-200);
+  --line: var(--color-stone-200);
+  --line-strong: var(--color-stone-300);
+  --ink: var(--color-stone-900);
+  --ink-2: var(--color-stone-700);
+  --muted: var(--color-stone-600);
+  --subtle: var(--color-stone-500);
+  --faint: var(--color-stone-400);
+  --accent: var(--color-red-800);
+  --accent-solid: var(--color-red-800);
+  --accent-solid-hover: var(--color-red-900);
+  --accent-soft: var(--color-red-50);
+  --accent-line: var(--color-red-300);
+  color-scheme: light;
+}
+.dark {
+  --canvas: var(--color-stone-950);
+  --surface: var(--color-stone-900);
+  --raised: var(--color-stone-800);
+  --raised-2: var(--color-stone-700);
+  --line: var(--color-stone-800);
+  --line-strong: var(--color-stone-700);
+  --ink: var(--color-stone-100);
+  --ink-2: var(--color-stone-300);
+  --muted: var(--color-stone-400);
+  --subtle: var(--color-stone-400);
+  --faint: var(--color-stone-600);
+  --accent: var(--color-red-400);
+  --accent-solid: var(--color-red-700);
+  --accent-solid-hover: var(--color-red-600);
+  --accent-soft: color-mix(in oklab, var(--color-red-900) 35%, transparent);
+  --accent-line: var(--color-red-900);
+  color-scheme: dark;
+}
+
+@theme inline {
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-raised-2: var(--raised-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-solid: var(--accent-solid);
+  --color-accent-solid-hover: var(--accent-solid-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
 }
 
 body {
-  @apply bg-stone-50 text-stone-900 antialiased;
+  @apply bg-canvas text-ink antialiased;
 }

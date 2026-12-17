@@ -23,7 +23,7 @@ export default function Campaign() {
   });
 
   if (mine.isLoading) return <Spinner />;
-  if (!membership) return <Card><p className="text-sm">You're not a member of this campaign. <Link className="text-red-800 underline" to="/">Back to your campaigns</Link></p></Card>;
+  if (!membership) return <Card><p className="text-sm">You're not a member of this campaign. <Link className="text-accent underline" to="/">Back to your campaigns</Link></p></Card>;
   const isDm = membership.role === "dm";
   const me = session!.user.id;
 
@@ -35,7 +35,7 @@ export default function Campaign() {
       </div>
       <Card title="Party">
         {members.isLoading ? <Spinner /> : (
-          <ul className="divide-y divide-stone-100">
+          <ul className="divide-y divide-line">
             {(members.data ?? []).map((m) => {
               const chars = (characters.data ?? []).filter((c) => c.owner_id === m.user_id);
               return (
@@ -45,7 +45,7 @@ export default function Campaign() {
                     {m.role === "dm" && <Badge tone="red">DM</Badge>}
                   </div>
                   {chars.length > 0 && (
-                    <ul className="mt-1 ml-4 text-sm text-stone-600">
+                    <ul className="mt-1 ml-4 text-sm text-muted">
                       {chars.map((c) => <li key={c.id}>{c.name || "Unnamed character"} {c.archived_at && <Badge tone="amber">Archived</Badge>}</li>)}
                     </ul>
                   )}
@@ -57,7 +57,7 @@ export default function Campaign() {
         <ErrorText error={members.error ?? characters.error} />
       </Card>
       <Card title="Characters">
-        <p className="text-sm text-stone-600">The character builder is coming next. {isDm ? "As DM you'll see and manage every character in the party here." : "Your characters for this campaign will appear here."}</p>
+        <p className="text-sm text-muted">The character builder is coming next. {isDm ? "As DM you'll see and manage every character in the party here." : "Your characters for this campaign will appear here."}</p>
       </Card>
     </>
   );

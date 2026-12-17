@@ -34,8 +34,8 @@ export default function Account() {
           <div className="min-w-48 flex-1"><Field label="Display name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required /></div>
           <Button type="submit" disabled={rename.isPending} className="py-2">Save</Button>
         </form>
-        <p className="mt-2 text-sm text-stone-500">Signed in as {session?.user.email}</p>
-        {rename.isSuccess && <p className="text-sm text-green-800">Saved.</p>}
+        <p className="mt-2 text-sm text-subtle">Signed in as {session?.user.email}</p>
+        {rename.isSuccess && <p className="text-sm text-green-800 dark:text-green-400">Saved.</p>}
         <ErrorText error={rename.error} />
       </Card>
       <Card title="Change password">
@@ -43,7 +43,7 @@ export default function Account() {
           <div className="min-w-48 flex-1"><Field label="New password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required autoComplete="new-password" /></div>
           <Button type="submit" disabled={changePassword.isPending} className="py-2">Update</Button>
         </form>
-        {changePassword.isSuccess && <p className="mt-2 text-sm text-green-800">Password updated.</p>}
+        {changePassword.isSuccess && <p className="mt-2 text-sm text-green-800 dark:text-green-400">Password updated.</p>}
         <ErrorText error={changePassword.error} />
       </Card>
     </>

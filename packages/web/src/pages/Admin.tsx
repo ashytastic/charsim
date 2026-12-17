@@ -38,18 +38,18 @@ export default function Admin() {
       </Card>
       <Card title="Campaigns">
         {campaigns.isLoading ? <Spinner /> : (
-          <ul className="divide-y divide-stone-100">
+          <ul className="divide-y divide-line">
             {(campaigns.data ?? []).map((c) => (
               <li key={c.id}>
-                <Link to={`/admin/campaign/${c.id}`} className="flex items-center justify-between gap-2 py-2 hover:text-red-800">
+                <Link to={`/admin/campaign/${c.id}`} className="flex items-center justify-between gap-2 py-2 hover:text-accent">
                   <span className="font-medium">{c.name} {c.archived_at && <Badge>Archived</Badge>}</span>
-                  <span className="text-sm text-stone-500">
+                  <span className="text-sm text-subtle">
                     {c.campaign_members[0]?.count ?? 0} members · {c.license_codes[0]?.count ?? 0} codes
                   </span>
                 </Link>
               </li>
             ))}
-            {campaigns.data?.length === 0 && <li className="py-2 text-sm text-stone-500">No campaigns yet.</li>}
+            {campaigns.data?.length === 0 && <li className="py-2 text-sm text-subtle">No campaigns yet.</li>}
           </ul>
         )}
         <ErrorText error={campaigns.error} />

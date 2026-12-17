@@ -2,10 +2,10 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react
 
 export function Button({ variant = "primary", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "danger" | "ghost" }) {
   const styles = {
-    primary: "bg-red-800 text-white hover:bg-red-900 disabled:bg-stone-400",
-    secondary: "border border-stone-300 bg-white hover:bg-stone-100 disabled:text-stone-400",
-    danger: "border border-red-300 bg-white text-red-800 hover:bg-red-50 disabled:text-stone-400",
-    ghost: "text-stone-600 hover:bg-stone-200/60",
+    primary: "bg-accent-solid text-white hover:bg-accent-solid-hover disabled:bg-raised-2 disabled:text-faint",
+    secondary: "border border-line-strong bg-surface hover:bg-raised disabled:text-faint",
+    danger: "border border-accent-line bg-surface text-accent hover:bg-accent-soft disabled:text-faint",
+    ghost: "text-muted hover:bg-raised",
   }[variant];
   return <button className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed ${styles} ${className}`} {...props} />;
 }
@@ -13,16 +13,16 @@ export function Button({ variant = "primary", className = "", ...props }: Button
 export function Field({ label, hint, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) {
   return (
     <label className="block space-y-1">
-      <span className="text-sm font-medium text-stone-700">{label}</span>
-      <input className="w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-base outline-none focus:border-red-800 focus:ring-2 focus:ring-red-800/20" {...props} />
-      {hint && <span className="block text-xs text-stone-500">{hint}</span>}
+      <span className="text-sm font-medium text-ink-2">{label}</span>
+      <input className="w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-base outline-none focus:border-accent focus:ring-2 focus:ring-accent/20" {...props} />
+      {hint && <span className="block text-xs text-subtle">{hint}</span>}
     </label>
   );
 }
 
 export function Card({ title, actions, children }: { title?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
+    <section className="rounded-lg border border-line bg-surface p-4 shadow-sm">
       {(title || actions) && (
         <div className="mb-3 flex items-center justify-between gap-2">
           {title && <h2 className="text-base font-semibold">{title}</h2>}
@@ -36,12 +36,12 @@ export function Card({ title, actions, children }: { title?: ReactNode; actions?
 
 export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
-  return <p className="text-sm text-red-700" role="alert">{error instanceof Error ? error.message : String(error)}</p>;
+  return <p className="text-sm text-accent" role="alert">{error instanceof Error ? error.message : String(error)}</p>;
 }
 
 export function Badge({ children, tone = "stone" }: { children: ReactNode; tone?: "stone" | "red" | "green" | "amber" }) {
-  const tones = { stone: "bg-stone-100 text-stone-700", red: "bg-red-100 text-red-800", green: "bg-green-100 text-green-800", amber: "bg-amber-100 text-amber-800" };
+  const tones = { stone: "bg-raised text-ink-2", red: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300", green: "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300", amber: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300" };
   return <span className={`inline-block rounded px-1.5 py-0.5 text-xs font-medium ${tones[tone]}`}>{children}</span>;
 }
 
-export const Spinner = () => <p className="text-sm text-stone-500">Loading…</p>;
+export const Spinner = () => <p className="text-sm text-subtle">Loading…</p>;

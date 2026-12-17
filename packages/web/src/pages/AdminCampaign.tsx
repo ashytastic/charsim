@@ -66,7 +66,7 @@ export default function AdminCampaign() {
 
   return (
     <>
-      <p className="text-sm"><Link to="/admin" className="text-stone-500 hover:underline">← All campaigns</Link></p>
+      <p className="text-sm"><Link to="/admin" className="text-subtle hover:underline">← All campaigns</Link></p>
       <Card
         title={newName === null ? <>{c.name} {c.archived_at && <Badge>Archived</Badge>}</> : undefined}
         actions={newName === null && (
@@ -86,19 +86,19 @@ export default function AdminCampaign() {
             <Button type="button" variant="ghost" className="py-2" onClick={() => setNewName(null)}>Cancel</Button>
           </form>
         )}
-        {c.archived_at && <p className="text-sm text-stone-600">Archived campaigns are hidden from their members, and members lose access unless they belong to another campaign.</p>}
+        {c.archived_at && <p className="text-sm text-muted">Archived campaigns are hidden from their members, and members lose access unless they belong to another campaign.</p>}
         <ErrorText error={act.error} />
       </Card>
 
       <Card title="Members">
         {members.isLoading ? <Spinner /> : (
-          <ul className="divide-y divide-stone-100">
+          <ul className="divide-y divide-line">
             {(members.data ?? []).map((m) => (
               <li key={m.user_id} className="flex flex-wrap items-center gap-2 py-2">
-                <span className={`font-medium ${m.revoked_at ? "text-stone-400 line-through" : ""}`}>{m.profile?.display_name || "Unnamed"}</span>
+                <span className={`font-medium ${m.revoked_at ? "text-faint line-through" : ""}`}>{m.profile?.display_name || "Unnamed"}</span>
                 <Badge tone={m.role === "dm" ? "red" : "stone"}>{m.role === "dm" ? "DM" : "Player"}</Badge>
                 {m.revoked_at && <Badge tone="amber">Revoked {when(m.revoked_at)}</Badge>}
-                <span className="text-xs text-stone-500">{charCount(m.user_id)} character(s)</span>
+                <span className="text-xs text-subtle">{charCount(m.user_id)} character(s)</span>
                 <span className="ml-auto flex gap-2">
                   {!m.revoked_at && (m.role === "dm"
                     ? <Button variant="secondary" onClick={() => setRole(m.user_id, "player")}>Make player</Button>
@@ -109,7 +109,7 @@ export default function AdminCampaign() {
                 </span>
               </li>
             ))}
-            {members.data?.length === 0 && <li className="py-2 text-sm text-stone-500">No members yet. Generate a licence code below and send it to a player.</li>}
+            {members.data?.length === 0 && <li className="py-2 text-sm text-subtle">No members yet. Generate a licence code below and send it to a player.</li>}
           </ul>
         )}
         <ErrorText error={members.error} />
@@ -124,16 +124,16 @@ export default function AdminCampaign() {
           <div className="min-w-48 flex-1"><Field label="Note (optional)" placeholder="Who is this code for?" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} /></div>
           <Button type="submit" disabled={!!c.archived_at} className="py-2">Generate code</Button>
         </form>
-        <p className="mb-2 text-xs text-stone-500">Each code works once and expires after 14 days.</p>
+        <p className="mb-2 text-xs text-subtle">Each code works once and expires after 14 days.</p>
         {codes.isLoading ? <Spinner /> : (
-          <ul className="divide-y divide-stone-100">
+          <ul className="divide-y divide-line">
             {(codes.data ?? []).map((k) => {
               const open = !k.redeemed_at && !k.revoked_at && new Date(k.expires_at) >= new Date();
               return (
                 <li key={k.code} className="flex flex-wrap items-center gap-2 py-2">
-                  <code className={`font-mono tracking-wider ${open ? "" : "text-stone-400"}`}>{formatCode(k.code)}</code>
+                  <code className={`font-mono tracking-wider ${open ? "" : "text-faint"}`}>{formatCode(k.code)}</code>
                   {codeStatus(k)}
-                  {k.note && <span className="text-sm text-stone-600">{k.note}</span>}
+                  {k.note && <span className="text-sm text-muted">{k.note}</span>}
                   {open && (
                     <span className="ml-auto flex gap-2">
                       <Button variant="secondary" onClick={() => { navigator.clipboard.writeText(formatCode(k.code)); setCopied(k.code); }}>{copied === k.code ? "Copied" : "Copy"}</Button>
@@ -143,7 +143,7 @@ export default function AdminCampaign() {
                 </li>
               );
             })}
-            {codes.data?.length === 0 && <li className="py-2 text-sm text-stone-500">No codes yet.</li>}
+            {codes.data?.length === 0 && <li className="py-2 text-sm text-subtle">No codes yet.</li>}
           </ul>
         )}
         <ErrorText error={codes.error} />
