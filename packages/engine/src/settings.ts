@@ -1,0 +1,49 @@
+import type { Book } from "@dnd/schema";
+
+export type AbilityMethod = "point-buy" | "standard-array" | "rolled" | "manual";
+export type HpMethod = "average" | "roll" | "either";
+
+/** Stored in campaigns.settings (jsonb). Missing keys fall back to DEFAULT_SETTINGS. */
+export type CampaignSettings = {
+  /** Allowed sourcebooks. PHB is always allowed. Empty = all. */
+  books: Book[];
+  abilityMethods: AbilityMethod[];
+  feats: boolean;
+  multiclassing: boolean;
+  variantHuman: boolean;
+  /** Tasha's "Customizing Your Origin" (TCE p. 7–8). */
+  customOrigin: boolean;
+  /** Tasha's optional class features and expanded spell lists. */
+  optionalClassFeatures: boolean;
+  encumbrance: "none" | "standard" | "variant";
+  advancement: "xp" | "milestone";
+  startingLevel: number;
+  startingEquipment: "packages" | "gold" | "either";
+  hpMethod: HpMethod;
+};
+
+export const DEFAULT_SETTINGS: CampaignSettings = {
+  books: [],
+  abilityMethods: ["point-buy", "standard-array", "rolled"],
+  feats: true,
+  multiclassing: true,
+  variantHuman: true,
+  customOrigin: false,
+  optionalClassFeatures: false,
+  encumbrance: "none",
+  advancement: "milestone",
+  startingLevel: 1,
+  startingEquipment: "either",
+  hpMethod: "either",
+};
+
+export function normalizeSettings(raw: unknown): CampaignSettings {
+  const s = (raw && typeof raw === "object" ? raw : {}) as Partial<CampaignSettings>;
+  const merged = { ...DEFAULT_SETTINGS, ...s };
+  merged.startingLevel = Math.min(20, Math.max(1, Math.round(Number(merged.startingLevel) || 1)));
+  if (!Array.isArray(merged.abilityMethods) || merged.abilityMethods.length === 0) merged.abilityMethods = DEFAULT_SETTINGS.abilityMethods;
+  if (!Array.isArray(merged.books)) merged.books = [];
+  return merged;
+}
+
+export const bookAllowed = (s: CampaignSettings, book: string) => book === "PHB" || s.books.length === 0 || (s.books as string[]).includes(book);

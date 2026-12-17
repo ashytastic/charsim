@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { Content } from "./content.ts";
+import { emptyCharacter, type CharacterData } from "./character.ts";
+import { derive } from "./derive.ts";
+import { DEFAULT_SETTINGS } from "./settings.ts";
+import { autoPick, hasContent, loadRows } from "./load-test-content.ts";
+
+
+describe.skipIf(!hasContent)("every class and subclass derives without errors", () => {
+  const content = hasContent ? new Content(loadRows(), { ...DEFAULT_SETTINGS, optionalClassFeatures: true }) : (null as never);
+  const subclasses = hasContent ? [...content.subclasses.values()] : [];
+  it.each(subclasses.map((s) => [s.id, s.class]))("%s", (sub, cls) => {
+    for (const level of [1, 5, 11, 20]) {
+      const ch = emptyCharacter();
+      ch.race = { id: "human" };
+      ch.background = "acolyte";
+      ch.abilities = { method: "manual", base: { str: 14, dex: 14, con: 14, int: 14, wis: 14, cha: 14 } };
+      ch.levels = Array.from({ length: level }, () => ({ class: cls }));
+      ch.subclasses = { [cls]: sub };
+      autoPick(ch, content);
+      const d = derive(ch, content);
+      expect(d.level).toBe(level);
+      expect(d.hp.max).toBeGreaterThan(0);
+      const bad = d.issues.filter((i) => !/more cantrip|more spell|spellbook|choose .* more|manual/i.test(i) && !/ability score method/.test(i));
+      expect(bad, `${sub} L${level}`).toEqual([]);
+      for (const r of d.resources) expect(Number.isFinite(r.uses), `${sub} ${r.id}`).toBe(true);
+    }
+  });
+
+  it("multiclass wizard 3 / cleric 2 has caster level 5 slots", () => {
+    const ch = emptyCharacter();
+    ch.race = { id: "human" }; ch.background = "sage";
+    ch.abilities = { method: "manual", base: { str: 10, dex: 14, con: 14, int: 15, wis: 15, cha: 10 } };
+    ch.levels = [{ class: "wizard" }, { class: "wizard" }, { class: "cleric" }, { class: "wizard" }, { class: "cleric" }];
+    ch.subclasses = { wizard: "wizard/school-of-evocation", cleric: "cleric/life-domain" };
+    autoPick(ch, content);
+    const d = derive(ch, content);
+    expect(d.slots).toEqual([4, 3, 2]);
+    expect(d.casters.map((c) => c.id).sort()).toEqual(["cleric", "wizard"]);
+    expect(d.proficiencies.saves.sort()).toEqual(["int", "wis"]);
+    // HP: 6 + 4 + 5 + 4 + 5 (averages) + 5 × CON 2
+    expect(d.hp.max).toBe(6 + 4 + 5 + 4 + 5 + 10);
+  });
+});
