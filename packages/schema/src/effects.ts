@@ -109,6 +109,10 @@ export const Effect = z.discriminatedUnion("type", [
     value: z.number().int(),
     condition: z.string().optional(),
   }),
+  /** AC can't be lower than this, whatever armor is worn (Barkskin). */
+  z.object({ type: z.literal("ac-min"), value: z.number().int() }),
+  /** Every speed multiplied (Haste ×2, Slow ×0.5). */
+  z.object({ type: z.literal("speed-multiplier"), factor: z.number().positive() }),
   z.object({
     type: z.literal("bonus"),
     target: z.enum([
@@ -118,6 +122,8 @@ export const Effect = z.discriminatedUnion("type", [
     ]),
     value: z.union([z.number().int(), Formula]),
     condition: z.string().optional(),
+    /** Only saves / checks of this ability (Slow: −2 to Dexterity saving throws). */
+    ability: Ability.optional(),
   }),
 
   /** A limited-use pool: Rage, Ki, Bardic Inspiration, racial breath weapon... */

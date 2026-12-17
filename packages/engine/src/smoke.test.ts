@@ -119,3 +119,31 @@ describe.skipIf(!hasContent)("Explorer's Guide to Wildemount options", () => {
     expect(d.choices.find((c) => c.kind === "proficiency" && c.origin.includes("Orc"))?.count).toBe(2);
   });
 });
+
+describe.skipIf(!hasContent)("living sheet buffs (spell-effects)", () => {
+  const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
+  const withBuffs = (...spells: string[]) => {
+    const ch = emptyCharacter();
+    ch.race = { id: "human" }; ch.background = "soldier"; ch.levels = [{ class: "fighter" }];
+    ch.play.effects = spells.map((s, i) => ({ uid: `b${i}`, name: s, spell: s, from: "you", effects: content.spellEffects.get(s)!.effects }));
+    return derive(ch, content);
+  };
+  it("Shield of Faith adds 2 AC; Haste adds 2 AC and doubles speed; Slow takes 2 from Dex saves (PHB pp. 275, 250, 277)", () => {
+    if (!content.spellEffects.has("shield-of-faith")) return;
+    const plain = withBuffs();
+    expect(withBuffs("shield-of-faith").ac.value).toBe(plain.ac.value + 2);
+    const h = withBuffs("haste");
+    expect([h.ac.value, h.speed.walk]).toEqual([plain.ac.value + 2, plain.speed.walk * 2]);
+    const s = withBuffs("slow");
+    expect([s.abilities.dex.save, s.abilities.str.save, s.speed.walk, s.ac.value]).toEqual([plain.abilities.dex.save - 2, plain.abilities.str.save, plain.speed.walk / 2, plain.ac.value - 2]);
+  });
+  it("Barkskin sets a minimum AC of 16, Aid adds 5 hit points, Warding Bond adds 1 to every save", () => {
+    if (!content.spellEffects.has("barkskin")) return;
+    const plain = withBuffs();
+    expect(withBuffs("barkskin").ac.value).toBe(Math.max(16, plain.ac.value));
+    expect(withBuffs("aid").hp.max).toBe(plain.hp.max + 5);
+    const w = withBuffs("warding-bond");
+    expect(w.abilities.wis.save).toBe(plain.abilities.wis.save + 1);
+    expect(w.defenses.resistances).toContain("fire");
+  });
+});

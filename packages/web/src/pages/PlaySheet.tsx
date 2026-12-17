@@ -5,12 +5,15 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import type { Effect } from "@dnd/schema";
 import {
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
-  normalizeCharacter, type CharacterData, type Content, type Derived,
+  normalizeCharacter, newUid, type ActiveEffect, type CharacterData, type Content, type Derived,
 } from "@dnd/engine";
 import { useAuth } from "../lib/auth";
 import { useCharacter } from "../lib/characters";
+import { supabase } from "../lib/supabase";
 import { useCampaignContent } from "../lib/content";
 import { rollDie } from "../lib/dice";
 import { Badge, Button, Card, Disclosure, ErrorText, Prose, Select, Source, Spinner } from "../components/ui";
@@ -27,7 +30,44 @@ type Proto = {
   concentration?: string;
   notes: string;
   turn: Turn;
+  /** Buffs and debuffs on this character (fed to derive()). */
+  effects: ActiveEffect[];
+  /** Spells/effects this character put on others: party members or enemies. */
+  cast: CastRecord[];
 };
+
+type CastRecord = { uid: string; name: string; targets: string[]; summary: string; concentration: boolean };
+type Target = { kind: "self" } | { kind: "ally"; id: string; name: string } | { kind: "enemy" } | { kind: "none" };
+type RollKind = "attack" | "save" | "check";
+
+/** Concentration ends: your own concentration buffs on yourself and on others end with it. */
+const dropConc = (x: Proto): Proto => ({ ...x, concentration: undefined, effects: x.effects.filter((e) => !(e.concentration && e.from === "you")), cast: x.cast.filter((c) => !c.concentration) });
+
+/** Stat colour: light blue when an active effect raises it, amber when one lowers it. */
+const tone = (now: number, was: number) => (now > was ? "text-sky-600 dark:text-sky-400" : now < was ? "text-amber-600 dark:text-amber-400" : "");
+
+const DAMAGE_ALL = 13;
+/** One readable line per engine effect, for the Buffs tab and toasts. */
+function describe(e: Effect): string {
+  switch (e.type) {
+    case "ac-bonus": return `${signed(e.value)} AC`;
+    case "ac-base": return `AC ${e.formula.replace(/mod\.(\w+)/g, (_, a: string) => titleCase(a))} without armor`;
+    case "ac-min": return `AC at least ${e.value}`;
+    case "speed-multiplier": return e.factor === 2 ? "Speed doubled" : e.factor === 0.5 ? "Speed halved" : `Speed ×${e.factor}`;
+    case "speed": return e.kind === "bonus" ? `${signed(Number(e.value))} ft. ${e.mode === "walk" ? "" : e.mode + " "}speed` : `${titleCase(e.mode)} speed ${e.value === "walk" ? "equal to walking speed" : `${e.value} ft.`}`;
+    case "hp-bonus": return `${signed(e.value)} hit point maximum`;
+    case "bonus": return `${signed(typeof e.value === "number" ? e.value : 0)} to ${e.ability ? ABILITY_NAMES[e.ability] + " " : ""}${e.target === "save" ? "saving throws" : e.target.replace(/-/g, " ") + "s"}`;
+    case "resistance": return `Resistance to ${e.damage.length >= DAMAGE_ALL ? "all damage" : e.damage.join(", ")}${e.condition ? ` (${e.condition})` : ""}`;
+    case "immunity": return `Immunity to ${e.damage.join(", ")}`;
+    case "condition-immunity": return `Can't be ${e.conditions.join(", ")}`;
+    case "sense": return `${titleCase(e.sense)} ${e.range} ft.`;
+    case "advantage": return `Advantage on ${e.on}`;
+    case "disadvantage": return `Disadvantage on ${e.on}`;
+    default: return titleCase(e.type);
+  }
+}
+const describeDice = (x: NonNullable<ActiveEffect["dice"]>) => `${x.sign > 0 ? "+" : "−"}${x.die} to ${x.on.map((o) => (o === "check" ? "ability checks" : o === "save" ? "saving throws" : "attack rolls")).join(" and ")}${x.once ? " (one roll)" : ""}`;
+const summarize = (a: Pick<ActiveEffect, "effects" | "dice">) => [...a.effects.map(describe), ...(a.dice ? [describeDice(a.dice)] : [])].join(" · ");
 
 /** Combat turn for this character: round, own initiative, movement spent, action economy. */
 type Turn = { active: boolean; round: number; init?: number; moved: number; dash: number; difficult: boolean; action: boolean; bonus: boolean; reaction: boolean };
@@ -36,7 +76,7 @@ const NEW_TURN: Turn = { active: false, round: 0, moved: 0, dash: 0, difficult: 
 const CONDITIONS = ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"];
 
 const PANELS = [
-  ["skills", "Skills"], ["spells", "Spells"], ["backpack", "Backpack"], ["features", "Features & traits"],
+  ["skills", "Skills"], ["buffs", "Buffs"], ["spells", "Spells"], ["backpack", "Backpack"], ["features", "Features & traits"],
   ["proficiencies", "Proficiencies & languages"], ["defenses", "Defenses"], ["personality", "Backstory & personality"], ["notes", "Notes"],
 ] as const;
 type PanelId = (typeof PANELS)[number][0];
@@ -52,11 +92,11 @@ type Mode = "normal" | "advantage" | "disadvantage";
 type Dice = {
   physical: boolean;
   /** d20 + mod using the Next roll mode. `nat` is the kept die (digital only). */
-  d20: (label: string, mod: number) => { line: Line; nat?: number };
+  d20: (label: string, mod: number, kind?: RollKind) => { line: Line; nat?: number };
   damage: (label: string, expr: string, crit: boolean, type?: string) => Line;
   die: (label: string, sides: number, mod: number) => { line: Line; value?: number };
   /** Roll a d20 check and show it on its own. */
-  check: (label: string, mod: number) => void;
+  check: (label: string, mod: number, kind?: RollKind) => void;
   toast: (title: string, lines: Line[]) => void;
 };
 const fmtMod = (m: number) => (m === 0 ? "" : ` ${m < 0 ? "−" : "+"} ${Math.abs(m)}`);
@@ -88,12 +128,12 @@ export default function PlaySheet() {
   const { content, isLoading, error } = useCampaignContent(row.data?.campaign?.settings);
   const [data, setData] = useState<CharacterData>();
   useEffect(() => { if (row.data && !data) setData(normalizeCharacter(row.data.data)); }, [row.data, data]);
-  const d = useMemo(() => (content && data ? derive(data, content) : undefined), [content, data]);
+  const base = useMemo(() => (content && data ? derive(data, content) : undefined), [content, data]);
 
   if (row.isLoading || isLoading) return <Spinner />;
   if (row.error || error) return <ErrorText error={row.error ?? error} />;
-  if (!row.data || !content || !data || !d) return <Spinner />;
-  return <Sheet name={row.data.name} id={id} d={d} data={data} setData={setData} content={content} isOwner={row.data.owner_id === session?.user.id} />;
+  if (!row.data || !content || !data || !base) return <Spinner />;
+  return <Sheet name={row.data.name} id={id} campaignId={row.data.campaign_id} base={base} data={data} setData={setData} content={content} isOwner={row.data.owner_id === session?.user.id} />;
 }
 
 function useMedia(query: string) {
@@ -105,8 +145,17 @@ function useMedia(query: string) {
   return on;
 }
 
-function Sheet({ name, id, d, data, setData, content, isOwner }: { name: string; id: string; d: Derived; data: CharacterData; setData: (fn: (x: CharacterData | undefined) => CharacterData | undefined) => void; content: Content; isOwner: boolean }) {
-  const [p, setP] = useState<Proto>({ hp: d.hp.max, temp: 0, hitDiceUsed: {}, death: { ok: 0, fail: 0 }, conditions: [], exhaustion: 0, notes: "", turn: NEW_TURN });
+function Sheet({ name, id, campaignId, base, data, setData, content, isOwner }: { name: string; id: string; campaignId: string; base: Derived; data: CharacterData; setData: (fn: (x: CharacterData | undefined) => CharacterData | undefined) => void; content: Content; isOwner: boolean }) {
+  const [p, setP] = useState<Proto>({ hp: base.hp.max, temp: 0, hitDiceUsed: {}, death: { ok: 0, fail: 0 }, conditions: [], exhaustion: 0, notes: "", turn: NEW_TURN, effects: [], cast: [] });
+  // `base` = the character without buffs; `d` = with every active effect applied. Comparing them colours the stats.
+  const d = useMemo(() => derive({ ...data, play: { ...data.play, effects: p.effects } }, content), [data, content, p.effects]);
+  useEffect(() => { if (p.hp > d.hp.max) setP((x) => ({ ...x, hp: d.hp.max })); }, [d.hp.max, p.hp]);
+  const party = useQuery({
+    queryKey: ["party", campaignId],
+    queryFn: async () => (await supabase.from("characters").select("id, name, archived_at").eq("campaign_id", campaignId).order("name")).data ?? [],
+  });
+  const allies = (party.data ?? []).filter((c) => c.id !== id && !c.archived_at).map((c) => ({ id: c.id, name: c.name }));
+  const [asking, setAsking] = useState<{ title: string; hint?: string; confirm: (t: Target[]) => void } | null>(null);
   const edit = { set: (fn: (c: CharacterData) => CharacterData) => setData((x) => (x ? fn(x) : x)) };
   const setPlay = (fn: (pl: CharacterData["play"]) => CharacterData["play"]) => edit.set((c) => ({ ...c, play: fn(c.play) }));
 
@@ -117,12 +166,21 @@ function Sheet({ name, id, d, data, setData, content, isOwner }: { name: string;
   const toast = (title: string, lines: Line[]) => setToasts((ts) => [{ id: Date.now() + Math.random(), title, lines }, ...ts].slice(0, 8));
   const dice: Dice = {
     physical,
-    d20(label, mod) {
+    d20(label, mod, kind) {
       const m = mode; setMode("normal");
-      if (physical) return { line: { label, detail: m === "normal" ? `d20${fmtMod(mod)}` : `2d20, keep the ${m === "advantage" ? "higher" : "lower"}${fmtMod(mod)}` } };
+      // Bless, Bane, Guidance…: dice from active effects that apply to this kind of roll
+      const extra = kind ? p.effects.filter((e) => e.dice?.on.includes(kind)) : [];
+      if (extra.some((e) => e.dice!.once)) setP((x) => ({ ...x, effects: x.effects.filter((e) => !(e.dice?.once && e.dice.on.includes(kind!))) }));
+      const sign = (n: number) => (n > 0 ? "+" : "−");
+      if (physical) {
+        const plus = extra.map((e) => ` ${sign(e.dice!.sign)} ${e.dice!.die} (${e.name})`).join("");
+        return { line: { label, detail: (m === "normal" ? `d20${fmtMod(mod)}` : `2d20, keep the ${m === "advantage" ? "higher" : "lower"}${fmtMod(mod)}`) + plus } };
+      }
       const a = rollDie(20), b = rollDie(20);
       const nat = m === "advantage" ? Math.max(a, b) : m === "disadvantage" ? Math.min(a, b) : a;
-      return { nat, line: { label, total: nat + mod, detail: `d20 ${m === "normal" ? a : `${a}, ${b} (${m})`}${fmtMod(mod)}`, crit: nat === 20 ? "hit" : nat === 1 ? "miss" : undefined } };
+      let total = nat + mod, plus = "";
+      for (const e of extra) { const r = rollDamage(e.dice!.die); total += e.dice!.sign * r.total; plus += ` ${sign(e.dice!.sign)} ${r.detail} ${e.name}`; }
+      return { nat, line: { label, total, detail: `d20 ${m === "normal" ? a : `${a}, ${b} (${m})`}${fmtMod(mod)}${plus}`, crit: nat === 20 ? "hit" : nat === 1 ? "miss" : undefined } };
     },
     damage(label, expr, crit, type) {
       if (physical) return { label, detail: `${crit ? doubleDice(expr.split("(")[0]!) : expr} ${type ?? ""}`.trim() };
@@ -134,10 +192,91 @@ function Sheet({ name, id, d, data, setData, content, isOwner }: { name: string;
       const v = rollDie(sides);
       return { value: v, line: { label, total: Math.max(0, v + mod), detail: `d${sides} ${v}${fmtMod(mod)}` } };
     },
-    check(label, mod) { toast(label, [dice.d20(label, mod).line]); },
+    check(label, mod, kind = "check") { toast(label, [dice.d20(label, mod, kind).line]); },
     toast,
   };
   const setDice = (v: boolean) => { setPhysical(v); localStorage.setItem("sheet:dice", v ? "physical" : "digital"); };
+
+  /** Put an effect on the chosen targets: yourself (applied here), party members or enemies (recorded under Buffs). */
+  const applyTo = (fx: Omit<ActiveEffect, "uid" | "from">, targets: Target[], lines: Line[], extra?: { hpGain?: number; tempHp?: string }) => {
+    const sum = summarize(fx);
+    let next = (x: Proto) => x;
+    const others: string[] = [];
+    for (const t of targets) {
+      if (t.kind === "self") {
+        const own: ActiveEffect = { ...fx, uid: newUid(), from: "you" };
+        const prev = next;
+        next = (x) => { const y = prev(x); return { ...y, effects: [...y.effects.filter((e) => !(e.spell && e.spell === own.spell && e.from === "you")), own], hp: y.hp + (extra?.hpGain ?? 0) }; };
+        lines.push(info("You", sum || fx.note || "Affected"));
+        if (extra?.tempHp) {
+          if (physical) lines.push({ label: "Temporary hit points", detail: extra.tempHp, note: "Roll it, then enter the total under Temp" });
+          else { const r = rollDamage(extra.tempHp); const p2 = next; next = (x) => { const y = p2(x); return { ...y, temp: Math.max(y.temp, r.total) }; }; lines.push({ label: "Temporary hit points", total: r.total, detail: r.detail }); }
+        }
+      } else if (t.kind === "ally") { others.push(t.name); lines.push(info(t.name, `${sum || fx.name}${sum ? "" : ""} · appears on their sheet once sheets save`)); }
+      else if (t.kind === "enemy") { others.push("an enemy"); lines.push(info("An enemy", `${sum || fx.name} · your DM tracks it on their side`)); }
+    }
+    if (others.length) {
+      const rec: CastRecord = { uid: newUid(), name: fx.name, targets: others, summary: sum || fx.note || "", concentration: !!fx.concentration };
+      const prev = next;
+      next = (x) => { const y = prev(x); return { ...y, cast: [...y.cast, rec] }; };
+    }
+    return next;
+  };
+
+  const performCast = (sid: string, slot: string, c: Derived["casters"][number], targets: Target[]) => {
+    const s = content.spells.get(sid); if (!s) return;
+    const fx = content.spellEffects.get(sid);
+    const lines: Line[] = [];
+    let level = s.level;
+    if (slot === "pact") {
+      level = d.pact!.level;
+      setPlay((pl) => ({ ...pl, pactUsed: pl.pactUsed + 1 }));
+      lines.push(info(`Pact slot (${ordinal(d.pact!.level)} level)`, `${d.pact!.slots - data.play.pactUsed - 1}/${d.pact!.slots} left`));
+    } else if (slot === "ritual") lines.push(info("Ritual", "No slot used · takes 10 minutes longer"));
+    else if (slot !== "free") {
+      const i = Number(slot) - 1;
+      level = i + 1;
+      setPlay((pl) => { const u = [...pl.slotsUsed]; u[i] = (u[i] ?? 0) + 1; return { ...pl, slotsUsed: u }; });
+      lines.push(info(`${ordinal(i + 1)}-level slot${i + 1 > s.level ? ` (upcast from ${ordinal(s.level)})` : ""}`, `${d.slots[i]! - (data.play.slotsUsed[i] ?? 0) - 1}/${d.slots[i]} left`));
+    } else lines.push(info("Cantrip", "No slot needed"));
+    if (/\bspell attack\b/i.test(s.text)) lines.push(dice.d20("Spell attack", c.attack, "attack").line);
+    const save = /\b(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throw/.exec(s.text);
+    if (save) lines.push(info("Saving throw", `Targets make a ${save[1]} save against DC ${c.dc}`));
+    if (/\d+d\d+/.test(s.text) && !fx?.tempHp) lines.push(info("Dice", "Damage or healing dice are listed in the spell"));
+    const conc = s.duration.kind === "timed" && s.duration.concentration;
+    if (conc) lines.push(info("Concentration", p.concentration && p.concentration !== s.name ? `Started · ${p.concentration} ends` : "Started"));
+    let next = (x: Proto) => x;
+    if (fx) {
+      const up = Math.max(0, level - s.level);
+      const effects = fx.effects.map((e) => (e.type === "hp-bonus" && fx.upcastHpBonus ? { ...e, value: e.value + fx.upcastHpBonus * up } : e));
+      const hpGain = effects.reduce((n, e) => n + (e.type === "hp-bonus" && e.per === "flat" ? e.value : 0), 0);
+      const tempHp = fx.tempHp && fx.upcastTempHp && up ? fx.tempHp.replace(/\+ (\d+)$/, (_, n: string) => `+ ${Number(n) + fx.upcastTempHp! * up}`) : fx.tempHp;
+      next = applyTo({ name: s.name, spell: sid, effects, dice: fx.dice, concentration: conc, note: fx.note }, targets, lines, { hpGain, tempHp });
+    } else {
+      const names = targets.map((t) => (t.kind === "self" ? "you" : t.kind === "ally" ? t.name : t.kind === "enemy" ? "an enemy" : "")).filter(Boolean);
+      if (names.length) lines.push(info("Target", names.join(", ")));
+      const others = names.filter((n) => n !== "you");
+      if (others.length && conc) next = (x) => ({ ...x, cast: [...x.cast, { uid: newUid(), name: s.name, targets: others, summary: "", concentration: true }] });
+    }
+    setP((x) => { const y = conc ? { ...dropConc(x), concentration: s.name } : x; return next(y); });
+    dice.toast(`Cast ${s.name}`, lines);
+  };
+
+  /** Spells that only affect the caster (or have no creature target) cast straight away; others ask who. */
+  const startCast = (sid: string, slot: string, c: Derived["casters"][number]) => {
+    const s = content.spells.get(sid); if (!s) return;
+    const fx = content.spellEffects.get(sid);
+    if (fx?.target === "self") return performCast(sid, slot, c, [{ kind: "self" }]);
+    if (!fx && s.range.kind === "self") return performCast(sid, slot, c, [{ kind: "none" }]);
+    setAsking({ title: `Cast ${s.name}`, hint: fx ? summarize(fx) || fx.note : undefined, confirm: (t) => performCast(sid, slot, c, t) });
+  };
+  const applyCustom = (fx: Omit<ActiveEffect, "uid" | "from">) =>
+    setAsking({ title: `Apply ${fx.name}`, hint: summarize(fx), confirm: (t) => { const lines: Line[] = []; const next = applyTo(fx, t, lines); setP(next); dice.toast(fx.name, lines); } });
+  const receive = (fx: Omit<ActiveEffect, "uid">) => {
+    setP((x) => ({ ...x, effects: [...x.effects, { ...fx, uid: newUid() }], hp: x.hp + fx.effects.reduce((n, e) => n + (e.type === "hp-bonus" && e.per === "flat" ? e.value : 0), 0) }));
+    dice.toast(fx.name, [info(`From ${fx.from}`, summarize(fx) || fx.note || "Active")]);
+  };
+  const openPanel = (k: PanelId) => { if (!tablet) setPhonePanel(k); else if (slots[0] !== k && slots[1] !== k) setSlots([k, slots[1]]); };
 
   // panels: phone = bottom nav + full-height sheet, tablet = 1 docked panel, desktop = up to 2 pinned panels
   const tablet = useMedia("(min-width: 48rem)");
@@ -151,7 +290,7 @@ function Sheet({ name, id, d, data, setData, content, isOwner }: { name: string;
   useEffect(() => { localStorage.setItem("sheet:panels", JSON.stringify(slots)); }, [slots]);
   const [phonePanel, setPhonePanel] = useState<PanelId | "more" | null>(null);
 
-  const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} d={d} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} />;
+  const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} d={d} base={base} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} cast={startCast} applyCustom={applyCustom} receive={receive} />;
   const picker = (value: string, onChange: (v: string) => void, allowNone: boolean) => (
     <Select aria-label="Panel" className="py-1.5 text-sm font-medium" value={value} onChange={(e) => onChange(e.target.value)}>
       {allowNone && <option value="">— no second panel —</option>}
@@ -167,11 +306,11 @@ function Sheet({ name, id, d, data, setData, content, isOwner }: { name: string;
 
       <div className={`grid items-start gap-4 ${desktop && slots[1] ? "grid-cols-[minmax(0,1fr)_24rem_24rem]" : tablet ? "grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]" : ""}`}>
         <div className="min-w-0 space-y-4">
-          <Header name={name} d={d} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} />
+          <Header name={name} d={d} base={base} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} />
           <Rolling physical={physical} setPhysical={setDice} mode={mode} setMode={setMode} />
           <TurnCard d={d} p={p} setP={setP} dice={dice} />
-          <Abilities d={d} dice={dice} />
-          <Actions d={d} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} />
+          <Abilities d={d} base={base} p={p} dice={dice} />
+          <Actions d={d} base={base} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} />
         </div>
 
         {tablet && (
@@ -212,6 +351,7 @@ function Sheet({ name, id, d, data, setData, content, isOwner }: { name: string;
       )}
 
       <Toasts toasts={toasts} clear={() => setToasts([])} phone={!tablet} />
+      {asking && <TargetDialog {...asking} self={name} allies={allies} close={() => setAsking(null)} />}
     </div>
   );
 }
@@ -221,13 +361,20 @@ function Sheet({ name, id, d, data, setData, content, isOwner }: { name: string;
 type SetP = (fn: (p: Proto) => Proto) => void;
 type SetPlay = (fn: (pl: CharacterData["play"]) => CharacterData["play"]) => void;
 
-const Stat = ({ label, children, onClick, title }: { label: string; children: ReactNode; onClick?: () => void; title?: string }) => {
+const Stat = ({ label, children, onClick, title, tone: t = "" }: { label: string; children: ReactNode; onClick?: () => void; title?: string; tone?: string }) => {
   const cls = "rounded-md border border-line bg-surface px-3 py-2 text-center";
-  const inner = <><div className="text-xs text-subtle">{label}</div><div className="text-xl font-semibold tabular-nums">{children}</div></>;
+  const inner = <><div className="text-xs text-subtle">{label}</div><div className={`text-xl font-semibold tabular-nums ${t}`} title={t ? "Changed by an active effect (see Buffs)" : undefined}>{children}</div></>;
   return onClick ? <button type="button" title={title} onClick={onClick} className={`${cls} hover:border-accent`}>{inner}</button> : <div className={cls}>{inner}</div>;
 };
 
-function Header({ name, d, data, p, setP, dice, setPlay }: { name: string; d: Derived; data: CharacterData; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay }) {
+/** Small "+d4" marker next to rolls an active effect adds dice to (Bless, Bane…). */
+function DiceMark({ p, kind }: { p: Proto; kind: RollKind }) {
+  const fx = p.effects.filter((e) => e.dice?.on.includes(kind));
+  if (!fx.length) return null;
+  return <span className="ml-1 text-[0.7rem] font-medium text-sky-600 dark:text-sky-400" title={fx.map((e) => e.name).join(", ")}>{fx.map((e) => `${e.dice!.sign > 0 ? "+" : "−"}${e.dice!.die.replace(/^1d/, "d")}`).join(" ")}</span>;
+}
+
+function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs }: { name: string; d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay; openBuffs: () => void }) {
   const [amt, setAmt] = useState("");
   const n = Math.max(0, Math.floor(Number(amt) || 0));
   const damage = () => {
@@ -241,11 +388,11 @@ function Header({ name, d, data, p, setP, dice, setPlay }: { name: string; d: De
     else if (p.hp === 0) lines.push(info("Death save failed", "Damage at 0 hit points counts as a failure"));
     if (p.concentration && hp > 0) {
       const dc = Math.max(10, Math.floor(n / 2));
-      const r = dice.d20(`Concentration save (DC ${dc})`, d.abilities.con.save);
+      const r = dice.d20(`Concentration save (DC ${dc})`, d.abilities.con.save, "save");
       if (r.line.total !== undefined) { endConc = r.line.total < dc; r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; }
       lines.push(r.line);
     }
-    setP((x) => ({ ...x, temp: x.temp - fromTemp, hp, death: x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death, concentration: endConc || hp === 0 ? undefined : x.concentration }));
+    setP((x) => { const y = { ...x, temp: x.temp - fromTemp, hp, death: x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death }; return endConc || (hp === 0 && x.concentration) ? dropConc(y) : y; });
     dice.toast("Damage", lines);
     setAmt("");
   };
@@ -278,7 +425,7 @@ function Header({ name, d, data, p, setP, dice, setPlay }: { name: string; d: De
             <span className="text-xs text-subtle">Hit points</span>
             {p.temp > 0 && <span className="text-xs font-medium text-sky-600 dark:text-sky-400">+{p.temp} temporary</span>}
           </div>
-          <div className="text-3xl font-semibold tabular-nums">{p.hp}<span className="text-lg text-subtle"> / {d.hp.max}</span></div>
+          <div className="text-3xl font-semibold tabular-nums">{p.hp}<span className={`text-lg ${tone(d.hp.max, base.hp.max) || "text-subtle"}`}> / {d.hp.max}</span></div>
           <div className="mt-1 h-1.5 overflow-hidden rounded bg-raised-2" aria-hidden="true">
             <div className={`h-full ${pct > 50 ? "bg-green-600" : pct > 25 ? "bg-amber-500" : "bg-accent-solid"}`} style={{ width: `${pct}%` }} />
           </div>
@@ -294,9 +441,9 @@ function Header({ name, d, data, p, setP, dice, setPlay }: { name: string; d: De
 
         <div className="space-y-3">
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-            <Stat label="Armor class">{d.ac.value}</Stat>
-            <Stat label="Initiative" onClick={() => dice.check("Initiative", d.initiative)} title="Roll initiative">{signed(d.initiative)}</Stat>
-            <Stat label="Speed">{d.speed.walk}<span className="text-sm font-normal text-subtle"> ft.</span></Stat>
+            <Stat label="Armor class" tone={tone(d.ac.value, base.ac.value)}>{d.ac.value}</Stat>
+            <Stat label="Initiative" onClick={() => dice.check("Initiative", d.initiative)} title="Roll initiative" tone={tone(d.initiative, base.initiative)}>{signed(d.initiative)}<DiceMark p={p} kind="check" /></Stat>
+            <Stat label="Speed" tone={tone(d.speed.walk, base.speed.walk)}>{d.speed.walk}<span className="text-sm font-normal text-subtle"> ft.</span></Stat>
             <Stat label="Proficiency">{signed(d.prof)}</Stat>
             <Stat label="Hit dice">{Object.entries(d.hp.hitDice).map(([k, v]) => <span key={k} className="block text-base leading-tight">{v - (p.hitDiceUsed[k] ?? 0)}/{v} {k}</span>)}</Stat>
           </div>
@@ -309,10 +456,16 @@ function Header({ name, d, data, p, setP, dice, setPlay }: { name: string; d: De
             </label>
             {p.concentration && (
               <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/60 px-2 py-0.5 text-xs">Concentrating: <strong>{p.concentration}</strong>
-                <button type="button" className="ml-1 text-subtle hover:text-ink" aria-label="End concentration" onClick={() => { setP((x) => ({ ...x, concentration: undefined })); dice.toast("Concentration", [info("Concentration", `${p.concentration} ends`)]); }}>×</button>
+                <button type="button" className="ml-1 text-subtle hover:text-ink" aria-label="End concentration" onClick={() => { setP(dropConc); dice.toast("Concentration", [info("Concentration", `${p.concentration} ends, and the effects it kept up`)]); }}>×</button>
               </span>
             )}
           </div>
+          {p.effects.length > 0 && (
+            <button type="button" onClick={openBuffs} className="flex flex-wrap items-center gap-1.5 text-left" title="Open the Buffs tab">
+              <span className="text-xs text-subtle">Active effects</span>
+              {p.effects.map((e) => <span key={e.uid} className="rounded-full border border-sky-500/60 px-2 py-0.5 text-xs font-medium text-sky-700 dark:text-sky-300">{e.name}</span>)}
+            </button>
+          )}
           <div className="flex flex-wrap items-center gap-1.5">
             {p.conditions.map((c) => (
               <span key={c} className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">{titleCase(c)}
@@ -356,7 +509,7 @@ function DeathSaves({ p, setP, dice }: { p: Proto; setP: SetP; dice: Dice }) {
             <Button variant="secondary" className="px-2 text-xs" onClick={() => apply(2)}>2–9</Button>
             <Button variant="secondary" className="px-2 text-xs" onClick={() => apply(1)}>1</Button>
           </div>
-        ) : <Button variant="secondary" className="mt-2" onClick={() => { const r = dice.d20("Death save", 0); apply(r.nat!, r.line); }}>Roll death save</Button>}
+        ) : <Button variant="secondary" className="mt-2" onClick={() => { const r = dice.d20("Death save", 0, "save"); apply(r.nat!, r.line); }}>Roll death save</Button>}
     </div>
   );
 }
@@ -485,30 +638,30 @@ function TurnCard({ d, p, setP, dice }: { d: Derived; p: Proto; setP: SetP; dice
 
 // ------------------------------------------------------------------ abilities + saves
 
-function Abilities({ d, dice }: { d: Derived; dice: Dice }) {
+function Abilities({ d, base, p, dice }: { d: Derived; base: Derived; p: Proto; dice: Dice }) {
   return (
     <Card title="Abilities and saving throws" collapseKey="play-abilities">
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         {ABILITIES.map((a) => (
           <div key={a} className="overflow-hidden rounded-md border border-line text-center">
-            <button type="button" className="w-full px-2 pt-2 pb-1 hover:bg-raised" onClick={() => dice.check(`${ABILITY_NAMES[a]} check`, d.abilities[a].mod)} title={`Roll a ${ABILITY_NAMES[a]} check`}>
+            <button type="button" className="w-full px-2 pt-2 pb-1 hover:bg-raised" onClick={() => dice.check(`${ABILITY_NAMES[a]} check`, d.abilities[a].check)} title={`Roll a ${ABILITY_NAMES[a]} check (${signed(d.abilities[a].check)})`}>
               <div className="text-xs font-medium tracking-wide text-subtle uppercase">{a}</div>
-              <div className="text-2xl font-semibold">{signed(d.abilities[a].mod)}</div>
+              <div className={`text-2xl font-semibold ${tone(d.abilities[a].mod, base.abilities[a].mod)}`}>{signed(d.abilities[a].mod)}</div>
               <div className="text-sm text-muted">{d.abilities[a].score}</div>
             </button>
-            <button type="button" className={`w-full border-t border-line py-1 text-xs hover:bg-raised ${d.abilities[a].saveProf ? "font-semibold text-accent" : "text-subtle"}`}
-              onClick={() => dice.check(`${ABILITY_NAMES[a]} saving throw`, d.abilities[a].save)}>save {signed(d.abilities[a].save)}</button>
+            <button type="button" className={`w-full border-t border-line py-1 text-xs hover:bg-raised ${tone(d.abilities[a].save, base.abilities[a].save) || (d.abilities[a].saveProf ? "font-semibold text-accent" : "text-subtle")}`}
+              onClick={() => dice.check(`${ABILITY_NAMES[a]} saving throw`, d.abilities[a].save, "save")}>save {signed(d.abilities[a].save)}<DiceMark p={p} kind="save" /></button>
           </div>
         ))}
       </div>
-      <p className="mt-2 text-xs text-subtle">Passive Perception {d.passive.perception} · Investigation {d.passive.investigation} · Insight {d.passive.insight}</p>
+      <p className="mt-2 text-xs text-subtle">Passive Perception <span className={tone(d.passive.perception, base.passive.perception)}>{d.passive.perception}</span> · Investigation {d.passive.investigation} · Insight {d.passive.insight}</p>
     </Card>
   );
 }
 
 // ------------------------------------------------------------------ actions, resources, slots, rests
 
-function Actions({ d, data, p, setP, setPlay, dice }: { d: Derived; data: CharacterData; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice }) {
+function Actions({ d, base, data, p, setP, setPlay, dice }: { d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice }) {
   const [resting, setResting] = useState(false);
   const play = data.play;
   const resources = d.resources.filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
@@ -532,7 +685,7 @@ function Actions({ d, data, p, setP, setPlay, dice }: { d: Derived; data: Charac
     dice.toast("Long rest", [info("Long rest", `Back to ${d.hp.max} HP; spell slots and uses restored; half your hit dice back${p.exhaustion ? "; exhaustion −1" : ""}`)]);
   };
   const attack = (a: Derived["attacks"][number]) => {
-    const hit = dice.d20("To hit", a.bonus);
+    const hit = dice.d20("To hit", a.bonus, "attack");
     const crit = hit.nat !== undefined && hit.nat >= d.critMin;
     let dmg: Line;
     if (hit.nat === 1) dmg = info("Damage", "Natural 1: the attack misses");
@@ -559,7 +712,7 @@ function Actions({ d, data, p, setP, setPlay, dice }: { d: Derived; data: Charac
               <li key={a.uid}>
                 <button type="button" onClick={() => attack(a)} className="flex w-full flex-wrap items-baseline gap-x-3 py-1.5 text-left hover:bg-raised">
                   <span className="min-w-0 flex-1 font-medium">{a.name}</span>
-                  <span className="w-10 tabular-nums">{signed(a.bonus)}</span>
+                  <span className={`w-14 tabular-nums ${tone(a.bonus, base.attacks.find((x) => x.uid === a.uid)?.bonus ?? a.bonus)}`}>{signed(a.bonus)}<DiceMark p={p} kind="attack" /></span>
                   <span className="w-36 text-muted">{a.damage} {a.type}</span>
                   {a.notes.length > 0 && <span className="basis-full text-xs text-subtle">{a.notes.join(", ")}</span>}
                 </button>
@@ -643,7 +796,10 @@ function ShortRest({ d, p, setP, done, cancel, dice }: { d: Derived; p: Proto; s
 
 // ------------------------------------------------------------------ panels
 
-function PanelBody({ k, d, data, content, edit, p, setP, dice, setPlay }: { k: PanelId; d: Derived; data: CharacterData; content: Content; edit: { set: (fn: (c: CharacterData) => CharacterData) => void }; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay }) {
+function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, cast, applyCustom, receive }: {
+  k: PanelId; d: Derived; base: Derived; data: CharacterData; content: Content; edit: { set: (fn: (c: CharacterData) => CharacterData) => void }; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay;
+  cast: (sid: string, slot: string, c: Derived["casters"][number]) => void; applyCustom: (fx: Omit<ActiveEffect, "uid" | "from">) => void; receive: (fx: Omit<ActiveEffect, "uid">) => void;
+}) {
   const list = (cat: string, ids: string[]) => ids.map((id) => profName(cat, id, content)).sort().join(", ") || "–";
   switch (k) {
     case "skills": return (
@@ -654,14 +810,15 @@ function PanelBody({ k, d, data, content, edit, p, setP, dice, setPlay }: { k: P
               <button type="button" className="flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-raised" onClick={() => dice.check(titleCase(s), d.skills[s].bonus)}>
                 <ProfDot level={d.skills[s].prof} />
                 <span className={`min-w-0 flex-1 ${d.skills[s].prof >= 1 ? "font-medium" : "text-muted"}`}>{titleCase(s)} <span className="text-xs text-subtle">{SKILL_ABILITY[s]}</span></span>
-                <span className="tabular-nums">{signed(d.skills[s].bonus)}</span>
+                <span className={`tabular-nums ${tone(d.skills[s].bonus, base.skills[s].bonus)}`}>{signed(d.skills[s].bonus)}<DiceMark p={p} kind="check" /></span>
               </button>
             </li>
           ))}
         </ul>
       </Card>
     );
-    case "spells": return <SpellsPanel d={d} data={data} content={content} p={p} setP={setP} setPlay={setPlay} dice={dice} />;
+    case "spells": return <SpellsPanel d={d} base={base} data={data} content={content} p={p} cast={cast} dice={dice} />;
+    case "buffs": return <BuffsPanel p={p} setP={setP} content={content} dice={dice} applyCustom={applyCustom} receive={receive} />;
     case "backpack": return <Backpack data={data} content={content} edit={edit} />;
     case "features": return <FeaturesPanel d={d} />;
     case "proficiencies": return (
@@ -675,6 +832,7 @@ function PanelBody({ k, d, data, content, edit, p, setP, dice, setPlay }: { k: P
       </Card>
     );
     case "defenses": {
+      void setPlay;
       const rows: [string, string[]][] = [["Resistances", d.defenses.resistances], ["Immunities", d.defenses.immunities], ["Vulnerabilities", d.defenses.vulnerabilities], ["Condition immunities", d.defenses.conditionImmunities], ["Advantages", d.advantages], ["Senses", Object.entries(d.senses).map(([s, v]) => `${s} ${v} ft.`)]];
       return (
         <Card title="Defenses">
@@ -719,31 +877,9 @@ function FeaturesPanel({ d }: { d: Derived }) {
   );
 }
 
-function SpellsPanel({ d, data, content, p, setP, setPlay, dice }: { d: Derived; data: CharacterData; content: Content; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice }) {
+function SpellsPanel({ d, base, data, content, p, cast, dice }: { d: Derived; base: Derived; data: CharacterData; content: Content; p: Proto; cast: (sid: string, slot: string, c: Derived["casters"][number]) => void; dice: Dice }) {
   const free = (lvl: number) => d.slots.map((n, i) => ({ level: i + 1, left: n - (data.play.slotsUsed[i] ?? 0) })).filter((s) => s.level >= lvl && s.left > 0);
   const pactOk = (lvl: number) => !!d.pact && d.pact.level >= lvl && data.play.pactUsed < d.pact.slots;
-  const cast = (id: string, slot: string, c: Derived["casters"][number]) => {
-    const s = content.spells.get(id); if (!s) return;
-    const lines: Line[] = [];
-    if (slot === "pact") {
-      setPlay((pl) => ({ ...pl, pactUsed: pl.pactUsed + 1 }));
-      lines.push(info(`Pact slot (${ordinal(d.pact!.level)} level)`, `${d.pact!.slots - data.play.pactUsed - 1}/${d.pact!.slots} left`));
-    } else if (slot === "ritual") lines.push(info("Ritual", "No slot used · takes 10 minutes longer"));
-    else if (slot !== "free") {
-      const i = Number(slot) - 1;
-      setPlay((pl) => { const u = [...pl.slotsUsed]; u[i] = (u[i] ?? 0) + 1; return { ...pl, slotsUsed: u }; });
-      lines.push(info(`${ordinal(i + 1)}-level slot${i + 1 > s.level ? ` (upcast from ${ordinal(s.level)})` : ""}`, `${d.slots[i]! - (data.play.slotsUsed[i] ?? 0) - 1}/${d.slots[i]} left`));
-    } else lines.push(info("Cantrip", "No slot needed"));
-    if (/\bspell attack\b/i.test(s.text)) lines.push(dice.d20("Spell attack", c.attack).line);
-    const save = /\b(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throw/.exec(s.text);
-    if (save) lines.push(info("Saving throw", `Targets make a ${save[1]} save against DC ${c.dc}`));
-    if (/\d+d\d+/.test(s.text)) lines.push(info("Dice", "Damage or healing dice are listed in the spell"));
-    if (s.duration.kind === "timed" && s.duration.concentration) {
-      lines.push(info("Concentration", p.concentration && p.concentration !== s.name ? `Started · ${p.concentration} ends` : "Started"));
-      setP((x) => ({ ...x, concentration: s.name }));
-    }
-    dice.toast(`Cast ${s.name}`, lines);
-  };
   return (
     <Card title="Spells">
       <div className="space-y-4">
@@ -756,8 +892,8 @@ function SpellsPanel({ d, data, content, p, setP, setPlay, dice }: { d: Derived;
             <div key={c.id} className="space-y-2">
               <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
                 <span className="font-medium">{c.name}</span>
-                <span className="text-muted">save DC {c.dc}</span>
-                <button type="button" className="text-muted hover:text-ink" onClick={() => dice.check(`${c.name} spell attack`, c.attack)}>attack {signed(c.attack)}</button>
+                <span className={tone(c.dc, base.casters.find((x) => x.id === c.id)?.dc ?? c.dc) || "text-muted"}>save DC {c.dc}</span>
+                <button type="button" className={`hover:text-ink ${tone(c.attack, base.casters.find((x) => x.id === c.id)?.attack ?? c.attack) || "text-muted"}`} onClick={() => dice.check(`${c.name} spell attack`, c.attack, "attack")}>attack {signed(c.attack)}<DiceMark p={p} kind="attack" /></button>
               </div>
               {[...byLevel.keys()].sort((a, b) => a - b).map((lvl) => (
                 <div key={lvl}>
@@ -772,6 +908,7 @@ function SpellsPanel({ d, data, content, p, setP, setPlay, dice }: { d: Derived;
                             <span className="min-w-0 flex-1 font-medium">{s.name}</span>
                             {s.duration.kind === "timed" && s.duration.concentration && <Badge>C</Badge>}
                             {s.ritual && <Badge>R</Badge>}
+                            {content.spellEffects.has(sid) && <span className="text-[0.7rem] font-medium text-sky-600 dark:text-sky-400" title="Applies its effect automatically">buff</span>}
                           </span>
                         }>
                           {lvl > 0 && (
@@ -802,6 +939,148 @@ function SpellsPanel({ d, data, content, p, setP, setPlay, dice }: { d: Derived;
         {p.concentration && <p className="text-xs text-subtle">Concentrating on {p.concentration}. Casting another concentration spell ends it.</p>}
       </div>
     </Card>
+  );
+}
+
+// ------------------------------------------------------------------ buffs
+
+const numIn = "w-16 rounded-md border border-line-strong bg-surface px-2 py-1 text-sm tabular-nums";
+
+function BuffsPanel({ p, setP, content, dice, applyCustom, receive }: { p: Proto; setP: SetP; content: Content; dice: Dice; applyCustom: (fx: Omit<ActiveEffect, "uid" | "from">) => void; receive: (fx: Omit<ActiveEffect, "uid">) => void }) {
+  const [form, setForm] = useState<"spell" | "custom" | null>(null);
+  const [spell, setSpell] = useState("");
+  const [by, setBy] = useState("");
+  const [c, setC] = useState({ name: "", ac: 0, attack: 0, save: 0, speed: 0 });
+  const buffSpells = [...content.spellEffects.keys()].map((id) => ({ id, name: content.name("spell", id) })).sort((a, b) => a.name.localeCompare(b.name));
+  const end = (uid: string) => {
+    const e = p.effects.find((x) => x.uid === uid);
+    setP((x) => ({ ...x, effects: x.effects.filter((y) => y.uid !== uid), ...(e?.concentration && e.from === "you" ? { concentration: undefined } : {}) }));
+    if (e) dice.toast(e.name, [info(e.name, "Ended")]);
+  };
+  const endCast = (uid: string) => {
+    const r = p.cast.find((x) => x.uid === uid);
+    setP((x) => ({ ...x, cast: x.cast.filter((y) => y.uid !== uid), ...(r?.concentration && x.concentration === r.name ? { concentration: undefined, effects: x.effects.filter((e) => !(e.concentration && e.from === "you")) } : {}) }));
+    if (r) dice.toast(r.name, [info(r.name, `Ended on ${r.targets.join(", ")}`)]);
+  };
+  const custom = (): Omit<ActiveEffect, "uid" | "from"> => ({
+    name: c.name.trim() || "Custom effect",
+    effects: [
+      ...(c.ac ? [{ type: "ac-bonus", value: c.ac } as Effect] : []),
+      ...(c.attack ? [{ type: "bonus", target: "attack", value: c.attack } as Effect] : []),
+      ...(c.save ? [{ type: "bonus", target: "save", value: c.save } as Effect] : []),
+      ...(c.speed ? [{ type: "speed", mode: "walk", value: c.speed, kind: "bonus" } as Effect] : []),
+    ],
+  });
+
+  return (
+    <Card title={`Buffs (${p.effects.length})`}>
+      <div className="space-y-4 text-sm">
+        <div>
+          <h3 className="mb-1 font-medium">On you</h3>
+          {p.effects.length === 0 ? <p className="text-muted">No active effects. Cast a buff spell, or add one someone cast on you.</p> : (
+            <ul className="space-y-2">
+              {p.effects.map((e) => (
+                <li key={e.uid} className="rounded-md border border-sky-500/40 p-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-sky-700 dark:text-sky-300">{e.name}</span>
+                    {e.concentration && <Badge>C</Badge>}
+                    <span className="text-xs text-subtle">from {e.from}</span>
+                    <Button variant="ghost" className="ml-auto px-2 py-0.5 text-xs" onClick={() => end(e.uid)}>End</Button>
+                  </div>
+                  {summarize(e) && <p>{summarize(e)}</p>}
+                  {e.note && <p className="text-xs text-muted">{e.note}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {p.cast.length > 0 && (
+          <div>
+            <h3 className="mb-1 font-medium">Cast by you on others</h3>
+            <ul className="space-y-2">
+              {p.cast.map((r) => (
+                <li key={r.uid} className="rounded-md border border-line p-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{r.name}</span>
+                    {r.concentration && <Badge>C</Badge>}
+                    <span className="text-xs text-subtle">on {r.targets.join(", ")}</span>
+                    <Button variant="ghost" className="ml-auto px-2 py-0.5 text-xs" onClick={() => endCast(r.uid)}>End</Button>
+                  </div>
+                  {r.summary && <p className="text-muted">{r.summary}</p>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => setForm(form === "spell" ? null : "spell")}>Someone cast a spell on me</Button>
+          <Button variant="secondary" onClick={() => setForm(form === "custom" ? null : "custom")}>Custom effect</Button>
+        </div>
+        {form === "spell" && (
+          <form className="space-y-2 rounded-md border border-line p-3" onSubmit={(e) => {
+            e.preventDefault();
+            const fx = content.spellEffects.get(spell); if (!fx) return;
+            receive({ name: content.name("spell", spell), spell, from: by.trim() || "an ally", effects: fx.effects, dice: fx.dice, concentration: fx.concentration, note: fx.note });
+            setForm(null); setSpell(""); setBy("");
+          }}>
+            <Select aria-label="Spell" value={spell} onChange={(e) => setSpell(e.target.value)} className="py-1.5 text-sm">
+              <option value="">Choose the spell…</option>
+              {buffSpells.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </Select>
+            <input aria-label="Cast by" placeholder="Cast by (e.g. the party cleric)" value={by} onChange={(e) => setBy(e.target.value)} className="w-full rounded-md border border-line-strong bg-surface px-2 py-1.5 text-sm" />
+            {spell && <p className="text-xs text-muted">{summarize(content.spellEffects.get(spell)!) || content.spellEffects.get(spell)!.note}</p>}
+            <Button type="submit" disabled={!spell}>Add to me</Button>
+          </form>
+        )}
+        {form === "custom" && (
+          <form className="space-y-2 rounded-md border border-line p-3" onSubmit={(e) => { e.preventDefault(); applyCustom(custom()); setForm(null); setC({ name: "", ac: 0, attack: 0, save: 0, speed: 0 }); }}>
+            <input aria-label="Effect name" placeholder="Name (e.g. Bardic Inspiration, Cover)" value={c.name} onChange={(e) => setC({ ...c, name: e.target.value })} className="w-full rounded-md border border-line-strong bg-surface px-2 py-1.5 text-sm" />
+            <div className="flex flex-wrap gap-3 text-xs">
+              {([["ac", "AC"], ["attack", "Attack rolls"], ["save", "Saving throws"], ["speed", "Speed (ft.)"]] as const).map(([k, label]) => (
+                <label key={k} className="flex items-center gap-1.5">{label}<input type="number" className={numIn} value={c[k]} onChange={(e) => setC({ ...c, [k]: Math.trunc(Number(e.target.value) || 0) })} /></label>
+              ))}
+            </div>
+            <Button type="submit" disabled={!c.name.trim()}>Apply…</Button>
+          </form>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/** "Who is it for?": yourself, party members, an enemy (the DM tracks enemies), or no one in particular. */
+function TargetDialog({ title, hint, self, allies, confirm, close }: { title: string; hint?: string; self: string; allies: { id: string; name: string }[]; confirm: (t: Target[]) => void; close: () => void }) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const toggle = (k: string) => setPicked((x) => (k === "none" ? (x.includes("none") ? [] : ["none"]) : x.includes(k) ? x.filter((y) => y !== k) : [...x.filter((y) => y !== "none"), k]));
+  const options: [string, string][] = [["self", `Yourself (${self})`], ...allies.map((a) => [`ally:${a.id}`, a.name] as [string, string]), ["enemy", "An enemy"], ["none", "No one in particular (an area, an object…)"]];
+  const go = () => {
+    const t: Target[] = picked.map((k) => (k === "self" ? { kind: "self" } : k === "enemy" ? { kind: "enemy" } : k === "none" ? { kind: "none" } : { kind: "ally", id: k.slice(5), name: allies.find((a) => a.id === k.slice(5))?.name ?? "Ally" }));
+    close(); confirm(t);
+  };
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={title} onClick={close}>
+      <div className="w-full max-w-sm space-y-3 rounded-lg border border-line bg-surface p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div>
+          <h2 className="text-lg font-semibold">{title}</h2>
+          <p className="text-sm text-muted">Who is it for? Pick one or more.</p>
+          {hint && <p className="mt-1 text-xs text-sky-700 dark:text-sky-300">{hint}</p>}
+        </div>
+        <ul className="divide-y divide-line rounded-md border border-line">
+          {options.map(([k, label]) => (
+            <li key={k}><label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-raised">
+              <input type="checkbox" className="accent-accent-solid" checked={picked.includes(k)} onChange={() => toggle(k)} /> {label}
+              {k === "enemy" && <span className="ml-auto text-xs text-subtle">your DM tracks it</span>}
+            </label></li>
+          ))}
+        </ul>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={close}>Cancel</Button>
+          <Button onClick={go} disabled={!picked.length}>Confirm</Button>
+        </div>
+      </div>
+    </div>
   );
 }
 

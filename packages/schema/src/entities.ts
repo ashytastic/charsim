@@ -252,6 +252,35 @@ export const Spell = Base.extend({
 });
 export type Spell = z.infer<typeof Spell>;
 
+/**
+ * What a spell does to its target while it lasts, in engine terms, for the living sheet (one row per spell, id = spell id).
+ * Mechanics only: the wording stays in the spell. `target: "self"` spells skip the target dialog.
+ */
+export const SpellEffect = z.object({
+  id: Id,
+  spell: Id,
+  target: z.enum(["self", "creature"]),
+  effects: z.array(Effect).default([]),
+  /** A die added to (sign 1) or taken from (sign −1) d20 rolls: Bless, Bane, Guidance, Resistance. */
+  dice: z.object({
+    die: z.string().regex(/^\d+d\d+$/),
+    sign: z.union([z.literal(1), z.literal(-1)]),
+    on: z.array(z.enum(["attack", "save", "check"])).min(1),
+    /** Used up by the first roll it applies to (Guidance, Resistance). */
+    once: z.boolean().optional(),
+  }).optional(),
+  /** Temporary hit points on casting, e.g. "1d4 + 4", and the increase per slot level above the spell's. */
+  tempHp: z.string().optional(),
+  upcastTempHp: z.number().int().optional(),
+  /** Extra hit point maximum per slot level above the spell's level (Aid). */
+  upcastHpBonus: z.number().int().optional(),
+  concentration: z.boolean(),
+  /** Short summary of what the sheet doesn't compute, shown in the Buffs tab. */
+  note: Text.optional(),
+  source: SourceRef,
+});
+export type SpellEffect = z.infer<typeof SpellEffect>;
+
 /** Later books add existing spells to class lists (XGE, TCE optional expanded lists). */
 export const SpellListAddition = z.object({
   id: Id,

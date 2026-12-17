@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, Monster, OptionalFeature, RollTable, Race, Spell, SpellListAddition,
+  Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, Monster, OptionalFeature, RollTable, Race, Spell, SpellEffect, SpellListAddition,
   Subclass, Subrace,
 } from "./entities.ts";
 
@@ -21,6 +21,7 @@ export const COLLECTIONS = {
   feats: Feat,
   spells: Spell,
   "spell-list-additions": SpellListAddition,
+  "spell-effects": SpellEffect,
   items: Item,
   "magic-items": MagicItem,
   monsters: Monster,

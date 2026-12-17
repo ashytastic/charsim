@@ -55,7 +55,8 @@ export type Derived = {
   classes: { id: string; name: string; level: number; hitDie: number; subclass?: { id: string; name: string } }[];
   race?: { id: string; name: string; subrace?: string; size: string };
   background?: { id: string; name: string };
-  abilities: Record<Ability, { score: number; mod: number; save: number; saveProf: boolean; base: number; bonus: number }>;
+  /** check = ability check bonus (modifier + half proficiency + check bonuses). */
+  abilities: Record<Ability, { score: number; mod: number; check: number; save: number; saveProf: boolean; base: number; bonus: number }>;
   skills: Record<Skill, { bonus: number; prof: 0 | 0.5 | 1 | 2 }>;
   passive: { perception: number; investigation: number; insight: number };
   hp: { max: number; perLevel: number[]; hitDice: Record<string, number> };
@@ -290,6 +291,9 @@ export function derive(ch: CharacterData, content: Content): Derived {
     }
   });
 
+  // ---------------- active buffs and debuffs from the living sheet (spells cast on the character, custom effects)
+  for (const b of ch.play?.effects ?? []) walk(b.effects, `buff:${b.uid}`, { classLevel: 1, charLevel, origin: b.name, gainedAt: charLevel });
+
   // ---------------- ability scores
   const base = { ...ch.abilities.base };
   const bonus: Record<Ability, number> = { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
@@ -342,7 +346,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
 
   const abilities = Object.fromEntries(ABILITIES.map((a) => {
     const saveProf = profs.save.has(a);
-    return [a, { score: score[a], mod: mod[a], save: mod[a] + (saveProf ? prof : 0), saveProf, base: base[a], bonus: bonus[a] }];
+    return [a, { score: score[a], mod: mod[a], check: mod[a], save: mod[a] + (saveProf ? prof : 0), saveProf, base: base[a], bonus: bonus[a] }];
   })) as Derived["abilities"];
 
   const halfFor = (ab: Ability) => {
@@ -377,7 +381,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
   let ignoreHeavy = false, extraAttack = 1, critMin = 20;
   let hpBonus = 0;
   const acBases: { formula: string; requires: string; origin: string }[] = [];
-  let acBonus = 0;
+  let acBonus = 0, acMin = 0, speedFactor = 1;
   const bonuses: Record<string, number> = {};
   const resources: ResourceView[] = [];
   const actions: ActionView[] = [];
@@ -417,10 +421,15 @@ export function derive(ch: CharacterData, content: Content): Derived {
         else if (applies === undefined) conditional.push({ text: `+${e.value} AC (${e.condition})`, origin: ctx.origin });
         break;
       }
+      case "ac-min": acMin = Math.max(acMin, e.value); break;
+      case "speed-multiplier": speedFactor *= e.factor; break;
       case "bonus": {
         const v = amount(e.value, ctx, sc, !!ctx.classId);
         if (e.condition) conditional.push({ text: `+${v} ${e.target.replace(/-/g, " ")} (${e.condition})`, origin: ctx.origin });
-        else bonuses[e.target] = (bonuses[e.target] ?? 0) + v;
+        else {
+          const k = e.ability ? `${e.target}:${e.ability}` : e.target;
+          bonuses[k] = (bonuses[k] ?? 0) + v;
+        }
         break;
       }
       case "extra-attack": extraAttack = Math.max(extraAttack, e.attacks); break;
@@ -447,6 +456,13 @@ export function derive(ch: CharacterData, content: Content): Derived {
   }
   for (const r of resources) for (const { e } of pending) if (e.type === "resource-recharge" && e.resource === r.id) r.recharge = e.recharge;
 
+  // flat save and ability-check bonuses (all abilities or one: Bless-like dice are rolled by the sheet, not here)
+  for (const a of ABILITIES) {
+    abilities[a].save += (bonuses.save ?? 0) + (bonuses[`save:${a}`] ?? 0);
+    abilities[a].check = mod[a] + halfFor(a) + (bonuses["ability-check"] ?? 0) + (bonuses[`ability-check:${a}`] ?? 0);
+  }
+  for (const s of SKILLS) skills[s].bonus += (bonuses["ability-check"] ?? 0) + (bonuses[`ability-check:${SKILL_ABILITY[s]}`] ?? 0);
+
   for (const s of speedSets) {
     const v = s.value === "walk" ? speed.walk! : amount(s.value, s.ctx, scope(s.ctx), !!s.ctx.classId);
     if (s.mode === "walk") speed.walk = Math.max(speed.walk!, v);
@@ -454,6 +470,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
   }
   for (const b of speedBonus) speed[b.mode] = (speed[b.mode] ?? 0) + b.value;
   if (armor?.armor?.strength && score.str < armor.armor.strength && !ignoreHeavy) speed.walk = Math.max(0, speed.walk! - 10);
+  if (speedFactor !== 1) for (const k of Object.keys(speed)) speed[k] = Math.floor(speed[k]! * speedFactor);
   for (const [s, v] of Object.entries(senseBonus)) senses[s] = (senses[s] ?? 0) + v;
 
   // ---------------- HP
@@ -480,8 +497,9 @@ export function derive(ch: CharacterData, content: Content): Derived {
     }
   }
   const bestAc = acOptions.reduce((a, b) => (b.value > a.value ? b : a));
-  const acValue = bestAc.value + (shield?.shield?.acBonus ?? 0) + acBonus;
-  const acFormula = bestAc.formula + (shield ? ` + shield ${shield.shield!.acBonus}` : "") + (acBonus ? ` + ${acBonus}` : "");
+  let acValue = bestAc.value + (shield?.shield?.acBonus ?? 0) + acBonus;
+  let acFormula = bestAc.formula + (shield ? ` + shield ${shield.shield!.acBonus}` : "") + (acBonus ? ` ${acBonus < 0 ? "−" : "+"} ${Math.abs(acBonus)}` : "");
+  if (acMin > acValue) { acValue = acMin; acFormula = `at least ${acMin}`; }
 
   // ---------------- spellcasting
   const casters: Caster[] = [];

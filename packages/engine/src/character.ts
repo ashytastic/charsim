@@ -1,4 +1,4 @@
-import type { Ability } from "@dnd/schema";
+import type { Ability, Effect } from "@dnd/schema";
 import type { AbilityMethod } from "./settings.ts";
 
 export type Coins = { cp: number; sp: number; ep: number; gp: number; pp: number };
@@ -38,6 +38,22 @@ export type PlayState = {
   pactUsed: number;
   /** Expended uses per resource id. */
   resourcesUsed: Record<string, number>;
+  /** Buffs and debuffs on this character right now (spells cast on it, custom effects). derive() applies them. */
+  effects?: ActiveEffect[];
+};
+
+/** One active buff/debuff: engine effects plus d20 dice (Bless) the sheet adds to rolls. */
+export type ActiveEffect = {
+  uid: string;
+  name: string;
+  /** Spell id when it comes from a spell. */
+  spell?: string;
+  /** Who applied it: "you" or a character's name. */
+  from: string;
+  effects: Effect[];
+  dice?: { die: string; sign: 1 | -1; on: ("attack" | "save" | "check")[]; once?: boolean };
+  concentration?: boolean;
+  note?: string;
 };
 
 export type CharacterDetails = {
