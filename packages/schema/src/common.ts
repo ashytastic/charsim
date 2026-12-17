@@ -37,7 +37,7 @@ export const Condition = z.enum(CONDITIONS);
 /** Abbreviations follow common community usage. */
 export const BOOKS = [
   "PHB", "XGE", "TCE", "VGM", "MTF", "SCAG", "EEPC", "DMG", "MM",
-  "ERLW", "WGE", "GGR", "TTP",
+  "ERLW", "WGE", "GGR", "TTP", "EGW",
   "HOMEBREW", "UA",
 ] as const;
 export const Book = z.enum(BOOKS);

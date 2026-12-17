@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Content } from "./content.ts";
 import { emptyCharacter, type CharacterData } from "./character.ts";
 import { derive } from "./derive.ts";
+import { spellOptions } from "./spells.ts";
 import { DEFAULT_SETTINGS } from "./settings.ts";
 import { autoPick, hasContent, loadRows } from "./load-test-content.ts";
 
@@ -80,5 +81,41 @@ describe.skipIf(!hasContent)("spell choices that belong to the Spells step", () 
     const d = derive(ch, content);
     expect(d.choices.filter((c) => c.kind === "spell" && c.origin.startsWith("Bard 10")).map((c) => c.count)).toEqual([2]);
     expect(d.casters[0]!.known).toBe(12);
+  });
+  it("dunamancy spells reach only Chronurgy/Graviturgy wizards (EGW p. 186)", () => {
+    if (!content.subclasses.has("wizard/chronurgy")) return;
+    const wizard = (sub?: string) => {
+      const ch = emptyCharacter();
+      ch.race = { id: "human" }; ch.background = "sage"; ch.levels = [{ class: "wizard" }, { class: "wizard" }];
+      if (sub) ch.subclasses = { wizard: sub };
+      return spellOptions(derive(ch, content).casters[0]!, content).map((s) => s.id);
+    };
+    expect(wizard("wizard/chronurgy")).toEqual(expect.arrayContaining(["sapping-sting", "gift-of-alacrity", "magnify-gravity"]));
+    expect(wizard("wizard/graviturgy")).toContain("sapping-sting");
+    expect(wizard("wizard/evocation")).not.toContain("sapping-sting");
+  });
+});
+
+describe.skipIf(!hasContent)("Explorer's Guide to Wildemount options", () => {
+  const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
+  const fighter = (race: CharacterData["race"]) => {
+    const ch = emptyCharacter();
+    ch.race = race; ch.background = "soldier"; ch.levels = [{ class: "fighter" }];
+    return derive(ch, content);
+  };
+  it("draconblood replaces the dragonborn ability scores and damage resistance (EGW p. 168)", () => {
+    if (!content.subraces.has("dragonborn/draconblood")) return;
+    const d = fighter({ id: "dragonborn", subrace: "dragonborn/draconblood" });
+    expect([d.abilities.int.bonus, d.abilities.cha.bonus, d.abilities.str.bonus]).toEqual([2, 1, 0]);
+    expect(d.senses.darkvision).toBe(60);
+    const ids = d.features.map((f) => f.id);
+    expect(ids).not.toContain("dragonborn/damage-resistance");
+    expect(ids).toEqual(expect.arrayContaining(["dragonborn/breath-weapon", "dragonborn/draconblood/forceful-presence"]));
+  });
+  it("the Wildemount orc has no Intelligence penalty and two Primal Intuition skills (EGW p. 178)", () => {
+    if (!content.races.has("orc-exandria")) return;
+    const d = fighter({ id: "orc-exandria" });
+    expect([d.abilities.str.bonus, d.abilities.con.bonus, d.abilities.int.bonus]).toEqual([2, 1, 0]);
+    expect(d.choices.find((c) => c.kind === "proficiency" && c.origin.includes("Orc"))?.count).toBe(2);
   });
 });

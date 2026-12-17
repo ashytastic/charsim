@@ -310,9 +310,20 @@ function Attacks({ d, data, edit }: { d: Derived; data: CharacterData; edit?: Sh
 
 const COINS = ["pp", "gp", "ep", "sp", "cp"] as const;
 
+/** Backpack search: name, category, tags, weapon properties and damage type. */
+function matchesItem(i: CharacterData["inventory"][number], query: string, content: Content): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const it = i.item ? content.items.get(i.item) : undefined;
+  const hay = [it?.name ?? i.name ?? "", it?.category ?? "", ...(it?.tags ?? []), ...(it?.weapon?.properties ?? []), it?.weapon?.damage?.type ?? "", it?.armor ? "armor " + it.armor.type : "", i.equipped ? "equipped" : ""]
+    .join(" ").toLowerCase().replace(/-/g, " ");
+  return q.split(/\s+/).every((w) => hay.includes(w));
+}
+
 function Backpack({ data, content, edit }: { data: CharacterData; content: Content; edit?: SheetEdit }) {
   const [name, setName] = useState("");
   const [qty, setQty] = useState(1);
+  const [query, setQuery] = useState("");
   const items = [...content.items.values()].sort((a, b) => a.name.localeCompare(b.name));
   const weight = data.inventory.reduce((w, i) => w + (i.item ? content.items.get(i.item)?.weightLb ?? 0 : 0) * i.qty, 0)
     + COINS.reduce((n, k) => n + data.coins[k], 0) / 50;
@@ -331,9 +342,12 @@ function Backpack({ data, content, edit }: { data: CharacterData; content: Conte
 
   return (
     <Card title={`Backpack (${data.inventory.length})`} collapseKey="backpack">
+      {data.inventory.length > 5 && (
+        <input type="search" className={`${inputCls} mb-2`} placeholder="Search the backpack…" aria-label="Search the backpack" value={query} onChange={(e) => setQuery(e.target.value)} />
+      )}
       {data.inventory.length === 0 ? <p className="text-sm text-muted">Empty.</p> : (
         <ul className="divide-y divide-line text-sm">
-          {data.inventory.map((i) => {
+          {data.inventory.filter((i) => matchesItem(i, query, content)).map((i) => {
             const it = i.item ? content.items.get(i.item) : undefined;
             const wearable = !!(it?.armor || it?.shield);
             const detail = it?.weapon
@@ -365,6 +379,7 @@ function Backpack({ data, content, edit }: { data: CharacterData; content: Conte
               </li>
             );
           })}
+          {query && !data.inventory.some((i) => matchesItem(i, query, content)) && <li className="py-2 text-muted">Nothing in the backpack matches "{query}".</li>}
         </ul>
       )}
 

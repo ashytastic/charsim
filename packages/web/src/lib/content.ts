@@ -43,5 +43,5 @@ export const BOOK_NAMES: Record<string, string> = {
   PHB: "Player's Handbook", XGE: "Xanathar's Guide to Everything", TCE: "Tasha's Cauldron of Everything",
   VGM: "Volo's Guide to Monsters", MTF: "Mordenkainen's Tome of Foes", SCAG: "Sword Coast Adventurer's Guide",
   EEPC: "Elemental Evil Player's Companion", ERLW: "Eberron: Rising from the Last War", GGR: "Guildmasters' Guide to Ravnica",
-  TTP: "The Tortle Package", DMG: "Dungeon Master's Guide", MM: "Monster Manual", WGE: "Wayfinder's Guide to Eberron",
+  TTP: "The Tortle Package", EGW: "Explorer's Guide to Wildemount", DMG: "Dungeon Master's Guide", MM: "Monster Manual", WGE: "Wayfinder's Guide to Eberron",
 };
