@@ -630,15 +630,44 @@ function XpField({ d, data, edit, dice }: { d: Derived; data: CharacterData; edi
 const ABBR: Record<string, string> = { str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA" };
 const speedText = (sp: CreatureView["speed"]) => [`${sp.walk} ft.`, sp.fly && `fly ${sp.fly} ft.${sp.hover ? " (hover)" : ""}`, sp.swim && `swim ${sp.swim} ft.`, sp.climb && `climb ${sp.climb} ft.`, sp.burrow && `burrow ${sp.burrow} ft.`].filter(Boolean).join(", ");
 
-/** A creature's stat block with clickable rolls; HP tracking when `hp`/`setHp` are given. */
-function CreatureBlock({ v, dice, hp, setHp, rollKind }: { v: CreatureView; dice: Dice; hp?: number; setHp?: (n: number) => void; rollKind?: boolean }) {
-  const [amt, setAmt] = useState("");
-  const n = Math.max(0, Math.floor(Number(amt) || 0));
+/** A creature's attacks (click to roll) and its other actions and reactions, highlighted so they stand out. */
+function CreatureActions({ v, dice, rollKind, p }: { v: CreatureView; dice: Dice; rollKind?: boolean; p?: Proto }) {
   const attack = (a: CreatureView["attacks"][number]) => {
     const hit = dice.d20("To hit", a.toHit, rollKind ? "attack" : undefined);
     const crit = hit.nat === 20;
     dice.toast(`${v.name}: ${a.name}`, [hit.line, dice.damage(crit ? "Damage (critical)" : "Damage", a.damage, crit, a.type)]);
   };
+  const actions = v.entries.filter((e) => e.kind === "action"), reactions = v.entries.filter((e) => e.kind === "reaction");
+  if (!v.attacks.length && !actions.length && !reactions.length) return null;
+  return (
+    <section aria-label={`${v.name} actions`} className="rounded-md border-2 border-emerald-600/60 bg-emerald-50/60 p-2 dark:border-emerald-500/50 dark:bg-emerald-950/30">
+      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">{v.name} actions</h3>
+      {v.attacks.length > 0 && (
+        <ul className="space-y-1">
+          {v.attacks.map((a) => (
+            <li key={a.name}>
+              <button type="button" onClick={() => attack(a)} title={a.text}
+                className="flex w-full flex-wrap items-baseline gap-x-3 rounded-md border border-emerald-600/40 bg-surface px-2 py-1.5 text-left hover:border-emerald-600 hover:bg-raised">
+                <span className="min-w-0 flex-1 font-medium">{a.name}</span>
+                <span className="w-14 tabular-nums">{signed(a.toHit)}{p && <DiceMark p={p} kind="attack" />}</span>
+                <span className="w-36 tabular-nums text-muted">{a.damage} {a.type}</span>
+                <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">Roll</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {actions.length > 0 && <ul className="mt-1.5 space-y-1 text-xs">{actions.map((e) => <li key={e.name}><strong>{e.name}.</strong> {e.text}</li>)}</ul>}
+      {reactions.length > 0 && <ul className="mt-1.5 space-y-1 text-xs">{reactions.map((e) => <li key={e.name}><strong>{e.name} (reaction).</strong> {e.text}</li>)}</ul>}
+    </section>
+  );
+}
+
+/** A creature's stat block with clickable rolls; HP tracking when `hp`/`setHp` are given. */
+function CreatureBlock({ v, dice, hp, setHp, rollKind }: { v: CreatureView; dice: Dice; hp?: number; setHp?: (n: number) => void; rollKind?: boolean }) {
+  const [amt, setAmt] = useState("");
+  const n = Math.max(0, Math.floor(Number(amt) || 0));
+  const traits = v.entries.filter((e) => e.kind === "trait");
   return (
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -653,6 +682,7 @@ function CreatureBlock({ v, dice, hp, setHp, rollKind }: { v: CreatureView; dice
           <Button type="button" variant="secondary" className="px-2 py-0.5 text-xs" onClick={() => { if (n) { setHp(Math.min(v.hpMax, hp + n)); dice.toast(v.name, [info("Healed", `${n} · ${Math.min(v.hpMax, hp + n)}/${v.hpMax} HP`)]); setAmt(""); } }}>Heal</Button>
         </form>
       )}
+      <CreatureActions v={v} dice={dice} rollKind={rollKind} />
       <div className="grid grid-cols-6 gap-1 text-center">
         {ABILITIES.map((a) => (
           <div key={a} className="rounded border border-line py-1">
@@ -668,21 +698,10 @@ function CreatureBlock({ v, dice, hp, setHp, rollKind }: { v: CreatureView; dice
           {(Object.entries(v.skills) as [string, number][]).map(([k, b]) => <button key={k} type="button" className="hover:text-accent" onClick={() => dice.check(`${v.name}: ${titleCase(k)}`, b, rollKind ? "check" : undefined)}>{titleCase(k)} {signed(b)}</button>)}
         </p>
       )}
-      {v.attacks.length > 0 && (
-        <ul className="divide-y divide-line">
-          {v.attacks.map((a) => (
-            <li key={a.name}>
-              <button type="button" className="flex w-full items-baseline gap-3 py-1 text-left hover:text-accent" onClick={() => attack(a)} title={a.text}>
-                <span className="font-medium">{a.name}</span><span className="ml-auto tabular-nums">{signed(a.toHit)}</span><span className="w-32 text-right tabular-nums text-muted">{a.damage} {a.type}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
       <p className="text-xs text-subtle">{[v.senses, `passive Perception ${v.passive}`, v.languages !== "—" && `languages: ${v.languages}`, ...v.defenses].filter(Boolean).join(" · ")}</p>
-      {v.entries.length > 0 && (
-        <Disclosure summary={<span className="text-xs font-medium">Traits and other actions ({v.entries.length})</span>}>
-          <ul className="space-y-1.5 text-xs">{v.entries.map((e) => <li key={e.kind + e.name}><strong>{e.name}{e.kind === "reaction" ? " (reaction)" : ""}.</strong> {e.text}</li>)}</ul>
+      {traits.length > 0 && (
+        <Disclosure summary={<span className="text-xs font-medium">Traits ({traits.length})</span>}>
+          <ul className="space-y-1.5 text-xs">{traits.map((e) => <li key={e.name}><strong>{e.name}.</strong> {e.text}</li>)}</ul>
         </Disclosure>
       )}
       {v.notes.length > 0 && <ul className="list-disc pl-4 text-xs text-muted">{v.notes.map((x) => <li key={x}>{x}</li>)}</ul>}
@@ -702,6 +721,14 @@ function FormCard({ d, p, setP, dice }: { d: Derived; p: Proto; setP: SetP; dice
       <CreatureBlock v={v} dice={dice} hp={p.form!.hp} setHp={(hp) => setP((x) => (x.form ? (hp <= 0 ? { ...x, form: undefined } : { ...x, form: { ...x.form, hp } }) : x))} rollKind />
     </Card>
   );
+}
+
+/** The Wild Shape form's actions, repeated at the top of the Actions card. */
+function FormActions({ d, p, dice }: { d: Derived; p: Proto; dice: Dice }) {
+  const monsters = useMonsters(true);
+  const m = monsters.data?.find((x) => x.id === p.form!.monster);
+  if (!m) return null;
+  return <CreatureActions v={creatureView(m, { mode: "wild-shape", d })} dice={dice} rollKind p={p} />;
 }
 
 function WildShapePanel({ d, data, p, setP, setPlay, dice }: { d: Derived; data: CharacterData; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice }) {
@@ -1028,8 +1055,9 @@ function Actions({ d, base, data, p, setP, setPlay, dice }: { d: Derived; base: 
       actions={<div className="flex gap-2"><Button variant="secondary" onClick={() => setResting(true)}>Short rest</Button><Button variant="secondary" onClick={longRest}>Long rest</Button></div>}>
       {resting && <ShortRest d={d} p={p} setP={setP} done={() => { restore("short"); setResting(false); dice.toast("Short rest", [info("Short rest", "Short-rest uses and Pact Magic slots restored")]); }} cancel={() => setResting(false)} dice={dice} />}
       <div className="space-y-4 text-sm">
+        {p.form && <FormActions d={d} p={p} dice={dice} />}
         <div>
-          <h3 className="mb-1 font-medium">Attacks{d.extraAttack > 1 && <span className="font-normal text-subtle"> · {d.extraAttack} per Attack action</span>}</h3>
+          <h3 className="mb-1 font-medium">{p.form ? "Your own attacks (normal form)" : "Attacks"}{d.extraAttack > 1 && <span className="font-normal text-subtle"> · {d.extraAttack} per Attack action</span>}</h3>
           <ul className="divide-y divide-line">
             {d.attacks.map((a) => (
               <li key={a.uid}>
