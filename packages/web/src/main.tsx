@@ -11,6 +11,10 @@ import Account from "./pages/Account";
 import Admin from "./pages/Admin";
 import AdminCampaign from "./pages/AdminCampaign";
 import Campaign from "./pages/Campaign";
+import CampaignSettings from "./pages/CampaignSettings";
+import CharacterView from "./pages/CharacterView";
+import LevelUp from "./pages/LevelUp";
+import Builder from "./pages/builder/Builder";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1 } } });
 
@@ -25,6 +29,10 @@ createRoot(document.getElementById("root")!).render(
               <Route index element={<Home />} />
               <Route path="account" element={<Account />} />
               <Route path="campaign/:id" element={<Campaign />} />
+              <Route path="campaign/:id/settings" element={<CampaignSettings />} />
+              <Route path="character/:id" element={<CharacterView />} />
+              <Route path="character/:id/build" element={<Builder />} />
+              <Route path="character/:id/level-up" element={<LevelUp />} />
               <Route path="admin" element={<Admin />} />
               <Route path="admin/campaign/:id" element={<AdminCampaign />} />
             </Route>

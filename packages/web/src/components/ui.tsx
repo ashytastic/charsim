@@ -1,4 +1,5 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import type React from "react";
 
 export function Button({ variant = "primary", className = "", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "danger" | "ghost" }) {
   const styles = {
@@ -25,7 +26,7 @@ export function Card({ title, actions, children }: { title?: ReactNode; actions?
     <section className="rounded-lg border border-line bg-surface p-4 shadow-sm">
       {(title || actions) && (
         <div className="mb-3 flex items-center justify-between gap-2">
-          {title && <h2 className="text-base font-semibold">{title}</h2>}
+          {title && <h2 className="text-lg font-semibold">{title}</h2>}
           {actions}
         </div>
       )}
@@ -45,3 +46,90 @@ export function Badge({ children, tone = "stone" }: { children: ReactNode; tone?
 }
 
 export const Spinner = () => <p className="text-sm text-subtle">Loading…</p>;
+
+export function Select({ label, children, className = "", ...props }: React.SelectHTMLAttributes<HTMLSelectElement> & { label?: string }) {
+  const el = (
+    <select className={`w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-base outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 ${className}`} {...props}>
+      {children}
+    </select>
+  );
+  return label ? <label className="block space-y-1"><span className="text-sm font-medium text-ink-2">{label}</span>{el}</label> : el;
+}
+
+export function TextArea({ label, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { label: string }) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-sm font-medium text-ink-2">{label}</span>
+      <textarea className="min-h-20 w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-base outline-none focus:border-accent focus:ring-2 focus:ring-accent/20" {...props} />
+    </label>
+  );
+}
+
+/** Rules text from the books: kept as written, paragraphs preserved. */
+export function Prose({ text, className = "" }: { text?: string; className?: string }) {
+  if (!text) return null;
+  return <div className={`space-y-2 text-sm leading-relaxed whitespace-pre-line text-ink-2 ${className}`}>{text}</div>;
+}
+
+export function Source({ source }: { source?: { book: string; page: number } }) {
+  return source ? <span className="text-xs text-subtle">{source.book} p. {source.page}</span> : null;
+}
+
+/** Expandable details row: summary always visible, rules text on demand. */
+export function Disclosure({ summary, children, defaultOpen = false }: { summary: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
+  return (
+    <details open={defaultOpen} className="group rounded-md border border-line bg-surface">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 select-none [&::-webkit-details-marker]:hidden">
+        <span className="text-subtle transition-transform group-open:rotate-90">›</span>
+        <span className="min-w-0 flex-1">{summary}</span>
+      </summary>
+      <div className="border-t border-line px-3 py-2">{children}</div>
+    </details>
+  );
+}
+
+export type PickOption = { id: string; name: string; hint?: string; disabled?: boolean };
+
+/**
+ * Pick up to `max` options. Long lists get a search box. `max` = 1 behaves like a radio list.
+ * `repeat` allows picking the same option twice (Ability Score Improvement +2).
+ */
+export function PickList({ options, selected, max, onChange, readOnly, search, renderDetail }: {
+  options: PickOption[]; selected: string[]; max: number; onChange: (next: string[]) => void; readOnly?: boolean; search?: boolean;
+  renderDetail?: (id: string) => ReactNode;
+}) {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const showSearch = search ?? options.length > 12;
+  const shown = q ? options.filter((o) => o.name.toLowerCase().includes(q.toLowerCase()) || o.hint?.toLowerCase().includes(q.toLowerCase())) : options;
+  const toggle = (id: string) => {
+    if (readOnly) return;
+    if (selected.includes(id)) onChange(selected.filter((s) => s !== id));
+    else if (max === 1) onChange([id]);
+    else if (selected.length < max) onChange([...selected, id]);
+  };
+  return (
+    <div className="space-y-2">
+      {showSearch && <input className="w-full rounded-md border border-line-strong bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />}
+      <ul className={`divide-y divide-line rounded-md border border-line ${showSearch ? "max-h-80 overflow-y-auto" : ""}`}>
+        {shown.map((o) => {
+          const on = selected.includes(o.id);
+          const blocked = !on && (o.disabled || (max > 1 && selected.length >= max));
+          return (
+            <li key={o.id} className={on ? "bg-accent-soft" : ""}>
+              <div className="flex items-start gap-2 px-3 py-1.5">
+                <input type={max === 1 ? "radio" : "checkbox"} className="mt-1 accent-accent-solid" checked={on} disabled={readOnly || (blocked && !on)} onChange={() => toggle(o.id)} aria-label={o.name} />
+                <button type="button" className={`min-w-0 flex-1 text-left text-sm ${blocked ? "text-faint" : ""}`} onClick={() => (renderDetail ? setOpen(open === o.id ? null : o.id) : toggle(o.id))}>
+                  <span className="font-medium">{o.name}</span>
+                  {o.hint && <span className="ml-2 text-xs text-subtle">{o.hint}</span>}
+                </button>
+              </div>
+              {renderDetail && open === o.id && <div className="px-9 pb-2">{renderDetail(o.id)}</div>}
+            </li>
+          );
+        })}
+        {shown.length === 0 && <li className="px-3 py-2 text-sm text-subtle">Nothing matches.</li>}
+      </ul>
+    </div>
+  );
+}

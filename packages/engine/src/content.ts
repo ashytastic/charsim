@@ -32,7 +32,10 @@ export class Content {
   private readonly listAdditions: SpellListAddition[] = [];
   private listCache = new Map<string, Set<string>>();
 
-  constructor(rows: ContentRow[], readonly settings: CampaignSettings) {
+  readonly settings: CampaignSettings;
+
+  constructor(rows: ContentRow[], settings: CampaignSettings) {
+    this.settings = settings;
     for (const r of rows) {
       if (!bookAllowed(settings, r.book)) continue;
       const d = r.data as never;

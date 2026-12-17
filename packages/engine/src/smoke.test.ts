@@ -42,3 +42,43 @@ describe.skipIf(!hasContent)("every class and subclass derives without errors", 
     expect(d.hp.max).toBe(6 + 4 + 5 + 4 + 5 + 10);
   });
 });
+
+describe.skipIf(!hasContent)("option lists follow class and campaign rules", () => {
+  const rows = hasContent ? loadRows() : [];
+  const styles = (cls: string, ocf: boolean) => {
+    const content = new Content(rows, { ...DEFAULT_SETTINGS, optionalClassFeatures: ocf });
+    const ch = emptyCharacter();
+    ch.race = { id: "human" }; ch.background = "soldier";
+    ch.levels = Array.from({ length: 2 }, () => ({ class: cls }));
+    const slot = derive(ch, content).choices.find((c) => c.title === "Fighting Style")!;
+    return slot.options.map((o) => o.id.split("/")[1]).sort();
+  };
+  it("PHB only without Tasha's optional class features", () => {
+    expect(styles("fighter", false)).toEqual(["archery", "defense", "dueling", "great-weapon-fighting", "protection", "two-weapon-fighting"]);
+    expect(styles("paladin", false)).toEqual(["defense", "dueling", "great-weapon-fighting", "protection"]);
+  });
+  it("each class gets its own Tasha's styles (TCE p. 41, 53, 57)", () => {
+    expect(styles("fighter", true)).toEqual(["archery", "blind-fighting", "defense", "dueling", "great-weapon-fighting", "interception", "protection", "superior-technique", "thrown-weapon-fighting", "two-weapon-fighting", "unarmed-fighting"]);
+    expect(styles("paladin", true)).toEqual(["blessed-warrior", "blind-fighting", "defense", "dueling", "great-weapon-fighting", "interception", "protection"]);
+    expect(styles("ranger", true)).toEqual(["archery", "blind-fighting", "defense", "druidic-warrior", "dueling", "thrown-weapon-fighting", "two-weapon-fighting"]);
+  });
+});
+
+describe.skipIf(!hasContent)("spell choices that belong to the Spells step", () => {
+  const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
+  it("wizard spellbook is not a separate feature choice", () => {
+    const ch = emptyCharacter();
+    ch.race = { id: "human" }; ch.background = "sage"; ch.levels = [{ class: "wizard" }];
+    const d = derive(ch, content);
+    expect(d.choices.filter((c) => c.kind === "spell")).toEqual([]);
+    expect(d.casters[0]).toMatchObject({ preparation: "spellbook", spellbookMin: 6, cantrips: 3 });
+  });
+  it("Magical Secrets picks count toward bard spells known (bard 10: 14 = 12 + 2 secrets)", () => {
+    const ch = emptyCharacter();
+    ch.race = { id: "human" }; ch.background = "entertainer";
+    ch.levels = Array.from({ length: 10 }, () => ({ class: "bard" }));
+    const d = derive(ch, content);
+    expect(d.choices.filter((c) => c.kind === "spell" && c.origin.startsWith("Bard 10")).map((c) => c.count)).toEqual([2]);
+    expect(d.casters[0]!.known).toBe(12);
+  });
+});

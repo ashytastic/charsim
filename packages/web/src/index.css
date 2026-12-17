@@ -45,6 +45,7 @@
 
 @theme inline {
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-raised: var(--raised);
@@ -65,4 +66,9 @@
 
 body {
   @apply bg-canvas text-ink antialiased;
+}
+
+/* Serif for headings only (spec: Design). */
+h1, h2, h3 {
+  @apply font-serif;
 }

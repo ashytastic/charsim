@@ -1,0 +1,119 @@
+import { useState } from "react";
+import { Link, useParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { normalizeSettings, type AbilityMethod, type CampaignSettings as Settings } from "@dnd/engine";
+import type { Book } from "@dnd/schema";
+import { useMyCampaigns, useProfile } from "../lib/auth";
+import { BOOK_NAMES, useAvailableBooks } from "../lib/content";
+import { supabase, must } from "../lib/supabase";
+import type { Json } from "../lib/database.types";
+import { Badge, Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
+
+const METHODS: [AbilityMethod, string][] = [["point-buy", "Point buy"], ["standard-array", "Standard array"], ["rolled", "Rolled (4d6 drop lowest)"], ["manual", "Free entry"]];
+
+function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1 accent-accent-solid" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span><span className="font-medium">{label}</span>{hint && <span className="block text-xs text-subtle">{hint}</span>}</span>
+    </label>
+  );
+}
+
+export default function CampaignSettings() {
+  const { id = "" } = useParams();
+  const qc = useQueryClient();
+  const profile = useProfile();
+  const mine = useMyCampaigns();
+  const books = useAvailableBooks().filter((b) => !["DMG", "MM"].includes(b));
+  const campaign = useQuery({ queryKey: ["campaign", id], queryFn: async () => must(await supabase.from("campaigns").select("*").eq("id", id).single()) });
+  const [s, setS] = useState<Settings | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (campaign.isLoading || profile.isLoading || mine.isLoading) return <Spinner />;
+  if (!campaign.data) return <ErrorText error={campaign.error ?? "Campaign not found"} />;
+  const canEdit = !!profile.data?.is_admin || mine.data?.find((m) => m.campaign.id === id)?.role === "dm";
+  if (!canEdit) return <Card><p className="text-sm">Only the DM or admin can change campaign settings.</p></Card>;
+  const cur = s ?? normalizeSettings(campaign.data.settings);
+  const set = (patch: Partial<Settings>) => { setS({ ...cur, ...patch }); setSaved(false); };
+  const allBooks = cur.books.length === 0;
+
+  const save = async () => {
+    setError(null);
+    const { error } = await supabase.from("campaigns").update({ settings: cur as unknown as NonNullable<Json> }).eq("id", id);
+    if (error) return setError(error.message);
+    setSaved(true);
+    qc.invalidateQueries({ queryKey: ["campaign", id] });
+    qc.invalidateQueries({ queryKey: ["my-campaigns"] });
+  };
+
+  return (
+    <>
+      <div>
+        <Link to={`/campaign/${id}`} className="text-sm text-subtle hover:underline">← {campaign.data.name}</Link>
+        <h1 className="text-2xl font-semibold">Campaign settings</h1>
+        <p className="text-sm text-muted">These rules apply to every character in the campaign. Existing characters keep their choices; the builder flags anything that no longer fits.</p>
+      </div>
+
+      <Card title="Sourcebooks">
+        <Toggle label="All books" checked={allBooks} onChange={(v) => set({ books: v ? [] : (books as Book[]) })} />
+        {!allBooks && (
+          <div className="mt-2 grid gap-1 sm:grid-cols-2">
+            {books.map((b) => (
+              <Toggle key={b} label={BOOK_NAMES[b] ?? b} hint={b === "PHB" ? "always on" : undefined} checked={b === "PHB" || cur.books.includes(b as Book)}
+                onChange={(v) => b !== "PHB" && set({ books: v ? [...cur.books, b as Book] : cur.books.filter((x) => x !== b) })} />
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card title="Character creation">
+        <div className="space-y-3">
+          <div>
+            <p className="mb-1 text-sm font-medium">Ability score methods</p>
+            <div className="grid gap-1 sm:grid-cols-2">
+              {METHODS.map(([m, label]) => (
+                <Toggle key={m} label={label} checked={cur.abilityMethods.includes(m)}
+                  onChange={(v) => set({ abilityMethods: v ? [...cur.abilityMethods, m] : cur.abilityMethods.filter((x) => x !== m).length ? cur.abilityMethods.filter((x) => x !== m) : cur.abilityMethods })} />
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Starting level" type="number" min={1} max={20} value={cur.startingLevel} onChange={(e) => set({ startingLevel: Math.min(20, Math.max(1, Number(e.target.value) || 1)) })} />
+            <Select label="Starting equipment" value={cur.startingEquipment} onChange={(e) => set({ startingEquipment: e.target.value as Settings["startingEquipment"] })}>
+              <option value="either">Player chooses</option><option value="packages">Class equipment</option><option value="gold">Starting gold</option>
+            </Select>
+            <Select label="Hit points per level" value={cur.hpMethod} onChange={(e) => set({ hpMethod: e.target.value as Settings["hpMethod"] })}>
+              <option value="either">Player chooses</option><option value="average">Fixed (average)</option><option value="roll">Roll</option>
+            </Select>
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Optional rules">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Toggle label="Feats" hint="PHB p. 165: a feat instead of an Ability Score Improvement" checked={cur.feats} onChange={(v) => set({ feats: v })} />
+          <Toggle label="Multiclassing" hint="PHB p. 163" checked={cur.multiclassing} onChange={(v) => set({ multiclassing: v })} />
+          <Toggle label="Variant human" hint="PHB p. 31" checked={cur.variantHuman} onChange={(v) => set({ variantHuman: v })} />
+          <Toggle label="Customizing your origin" hint="TCE p. 7" checked={cur.customOrigin} onChange={(v) => set({ customOrigin: v })} />
+          <Toggle label="Optional class features" hint="TCE, including expanded spell lists" checked={cur.optionalClassFeatures} onChange={(v) => set({ optionalClassFeatures: v })} />
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Select label="Encumbrance" value={cur.encumbrance} onChange={(e) => set({ encumbrance: e.target.value as Settings["encumbrance"] })}>
+            <option value="none">Off</option><option value="standard">Carrying capacity (PHB p. 176)</option><option value="variant">Variant encumbrance (PHB p. 176)</option>
+          </Select>
+          <Select label="Advancement" value={cur.advancement} onChange={(e) => set({ advancement: e.target.value as Settings["advancement"] })}>
+            <option value="milestone">Milestone</option><option value="xp">Experience points</option>
+          </Select>
+        </div>
+      </Card>
+
+      <div className="flex items-center gap-2">
+        <Button onClick={save}>Save settings</Button>
+        {saved && <Badge tone="green">Saved</Badge>}
+        <ErrorText error={error} />
+      </div>
+    </>
+  );
+}

@@ -129,6 +129,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
   const pending: { e: Effect; key: string; ctx: Ctx }[] = [];
   const featsTaken: string[] = [];
   const listAdds: Record<string, string[]> = {};
+  const knownFromSecrets: Record<string, number> = {};
   const optionalTaken = new Set(ch.optionalFeatures);
 
   // character level at which the n-th level of a class was taken
@@ -163,6 +164,10 @@ export function derive(ch: CharacterData, content: Content): Derived {
           slot({ key, kind: "expertise", title: "Expertise", origin: ctx.origin, count: e.choose, level: ctx.gainedAt });
           break;
         case "spell-choice":
+          // A class's own spellbook/known spells are chosen on the Spells step (Caster), not as a separate choice.
+          if (ctx.classId && e.usage === "spellbook") break;
+          // Magical Secrets: the picks are part of the class's Spells Known (PHB p. 54).
+          if (ctx.classId && e.usage === "known" && e.level === "any-castable") knownFromSecrets[ctx.classId] = (knownFromSecrets[ctx.classId] ?? 0) + e.choose;
           slot({ key, kind: "spell", title: e.level === 0 ? "Cantrip" : "Spell", origin: ctx.origin, count: e.choose, level: ctx.gainedAt });
           break;
         case "spell-list-add":
@@ -497,7 +502,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
       id: cv.id, classId: cv.id, name: sub?.spellcasting ? `${cv.name} (${sub.name})` : cv.name, ability: sc.ability,
       dc: 8 + prof + abilityMod + (bonuses["spell-dc"] ?? 0), attack: prof + abilityMod + (bonuses["spell-attack"] ?? 0),
       preparation, cantrips: sc.cantripsKnown?.[cv.level - 1] ?? 0,
-      known: sc.spellsKnown?.[cv.level - 1],
+      known: sc.spellsKnown ? Math.max(0, sc.spellsKnown[cv.level - 1]! - (knownFromSecrets[cv.id] ?? 0)) : undefined,
       prepared: sc.preparedFormula ? Math.max(1, Math.floor(evaluateFormula(sc.preparedFormula, s))) : undefined,
       spellbookMin: spellbook ? 6 + 2 * (cv.level - 1) : undefined,
       maxSpellLevel, lists: [sc.list], extraSpells: uniq(listAdds[cv.id] ?? []), ritual: sc.ritual, progression: sc.progression, classLevel: cv.level,
@@ -553,7 +558,8 @@ export function derive(ch: CharacterData, content: Content): Derived {
   const derivedLite = { score, profs, casters, slots, pact, featsTaken, charLevel, race, subrace, levelsByClass };
   for (const c of choices) {
     const p = pending.find((x) => x.key === c.key)?.e;
-    c.options = c.options.length ? c.options : optionsFor(c, p, content, derivedLite);
+    const owner = pending.find((x) => x.key === c.key)?.ctx.classId;
+    c.options = c.options.length ? c.options : optionsFor(c, p, content, derivedLite, owner);
     if (c.selected.length < (c.kind === "asi" ? (c.selected[0]?.startsWith("feat:") ? 1 : 2) : Math.min(c.count, c.options.filter((o) => !o.disabled).length || c.count))) {
       issues.push(`${c.origin}: ${c.title.toLowerCase()} — choose ${c.kind === "asi" ? "two abilities or a feat" : c.count - c.selected.length + " more"}.`);
     }
@@ -616,7 +622,16 @@ type Lite = {
   levelsByClass: Record<string, number>;
 };
 
-function optionsFor(c: ChoiceSlot, e: Effect | undefined, content: Content, d: Lite): ChoiceOption[] {
+/** Tasha's extra fighting styles per class (TCE p. 41, 53, 57), available with optional class features. */
+const TCE_FIGHTING_STYLES: Record<string, string[]> = {
+  fighter: ["blind-fighting", "interception", "superior-technique", "thrown-weapon-fighting", "unarmed-fighting"],
+  paladin: ["blessed-warrior", "blind-fighting", "interception"],
+  ranger: ["blind-fighting", "druidic-warrior", "thrown-weapon-fighting"],
+};
+/** TCE options that are part of a TCE class or subclass itself, not optional class features. */
+const TCE_CORE_CATEGORIES = new Set(["artificer-infusion", "rune"]);
+
+function optionsFor(c: ChoiceSlot, e: Effect | undefined, content: Content, d: Lite, classId?: string): ChoiceOption[] {
   const mine = new Set(c.selected);
   const abilityOpts = (from: Ability[] | "any", exclude: Ability[] = []) =>
     (from === "any" ? ABILITIES : from).filter((a) => !exclude.includes(a)).map((a) => ({ id: a, name: ABILITY_NAMES[a] }));
@@ -658,7 +673,17 @@ function optionsFor(c: ChoiceSlot, e: Effect | undefined, content: Content, d: L
     }
     case "option": {
       if (e?.type !== "option-pick") return [];
-      return [...content.optionalFeatures.values()].filter((o) => o.category === e.category && (!e.only || e.only.includes(o.id))).map((o) => {
+      const ocf = content.settings.optionalClassFeatures;
+      const className = classId ? content.classes.get(classId)?.name : undefined;
+      return [...content.optionalFeatures.values()].filter((o) => {
+        if (o.category !== e.category) return false;
+        const tceOptional = o.source.book === "TCE" && !TCE_CORE_CATEGORIES.has(o.category);
+        if (tceOptional && !ocf) return false;
+        // options restricted to another class ("Prerequisite: Paladin")
+        if (o.prerequisite && content.classes.has(o.prerequisite.toLowerCase()) && o.prerequisite !== className) return false;
+        if (o.category === "fighting-style" && tceOptional) return !!classId && (TCE_FIGHTING_STYLES[classId] ?? []).includes(o.id.split("/")[1]!);
+        return !e.only || e.only.includes(o.id);
+      }).map((o) => {
         const lvl = o.requires?.level;
         const classLevel = Math.max(0, ...Object.values(d.levelsByClass));
         const blocked = (lvl !== undefined && classLevel < lvl) || (o.requires?.spell && !d.casters.length);
