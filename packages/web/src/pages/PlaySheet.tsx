@@ -1,18 +1,20 @@
 /**
- * Living sheet — CLICKABLE PROTOTYPE (Milestone 4, for sign-off).
- * Everything you click here changes a local copy only: nothing is saved. Once the layout and interactions are
- * signed off, the play state (current HP, hit dice, conditions, death saves, notes…) moves into CharacterData.
+ * Living sheet (Milestone 4). Play state (HP, hit dice, conditions, death saves, turn, buffs) lives in
+ * CharacterData.play and saves like the builder does. Notes are in character_notes (owner only). Buffs other
+ * characters put on this one are rows in character_effects, delivered live.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Effect } from "@dnd/schema";
 import {
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
-  normalizeCharacter, newUid, type ActiveEffect, type CharacterData, type Content, type Derived,
+  newUid, normalizeSettings, XP_FOR_LEVEL, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
 } from "@dnd/engine";
 import { useAuth } from "../lib/auth";
-import { useCharacter } from "../lib/characters";
+import { useCharacter, useCharacterDraft, type Draft } from "../lib/characters";
+import type { Json } from "../lib/database.types";
+import { SaveIndicator } from "./builder/Builder";
 import { supabase } from "../lib/supabase";
 import { useCampaignContent } from "../lib/content";
 import { rollDie } from "../lib/dice";
@@ -20,7 +22,7 @@ import { Badge, Button, Card, Disclosure, ErrorText, Prose, Select, Source, Spin
 import { Backpack, Pips, ProfDot, ordinal } from "../components/Summary";
 import { SpellCard } from "../components/SpellCard";
 
-// ------------------------------------------------------------------ local play state (prototype only)
+// ------------------------------------------------------------------ play state: the sheet's view of CharacterData.play + notes + buffs from others
 
 type Proto = {
   hp: number; temp: number;
@@ -36,7 +38,6 @@ type Proto = {
   cast: CastRecord[];
 };
 
-type CastRecord = { uid: string; name: string; targets: string[]; summary: string; concentration: boolean };
 type Target = { kind: "self" } | { kind: "ally"; id: string; name: string } | { kind: "enemy" } | { kind: "none" };
 type RollKind = "attack" | "save" | "check";
 
@@ -70,7 +71,7 @@ const describeDice = (x: NonNullable<ActiveEffect["dice"]>) => `${x.sign > 0 ? "
 const summarize = (a: Pick<ActiveEffect, "effects" | "dice">) => [...a.effects.map(describe), ...(a.dice ? [describeDice(a.dice)] : [])].join(" · ");
 
 /** Combat turn for this character: round, own initiative, movement spent, action economy. */
-type Turn = { active: boolean; round: number; init?: number; moved: number; dash: number; difficult: boolean; action: boolean; bonus: boolean; reaction: boolean };
+type Turn = TurnState;
 const NEW_TURN: Turn = { active: false, round: 0, moved: 0, dash: 0, difficult: false, action: false, bonus: false, reaction: false };
 
 const CONDITIONS = ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"];
@@ -126,15 +127,20 @@ export default function PlaySheet() {
   const { session } = useAuth();
   const row = useCharacter(id);
   const { content, isLoading, error } = useCampaignContent(row.data?.campaign?.settings);
-  const [data, setData] = useState<CharacterData>();
-  useEffect(() => { if (row.data && !data) setData(normalizeCharacter(row.data.data)); }, [row.data, data]);
-  const base = useMemo(() => (content && data ? derive(data, content) : undefined), [content, data]);
+  const readOnly = !!row.data?.archived_at;
+  const { draft, update, state, error: saveError } = useCharacterDraft(row.data, readOnly);
 
   if (row.isLoading || isLoading) return <Spinner />;
   if (row.error || error) return <ErrorText error={row.error ?? error} />;
-  if (!row.data || !content || !data || !base) return <Spinner />;
-  return <Sheet name={row.data.name} id={id} campaignId={row.data.campaign_id} base={base} data={data} setData={setData} content={content} isOwner={row.data.owner_id === session?.user.id} />;
+  if (!row.data || !content || !draft) return <Spinner />;
+  return (
+    <Sheet name={draft.name} id={id} campaignId={row.data.campaign_id} data={draft.data} update={update} content={content}
+      isOwner={row.data.owner_id === session?.user.id} readOnly={readOnly} xpRule={normalizeSettings(row.data.campaign?.settings).advancement === "xp"}
+      saveState={<SaveIndicator state={state} error={saveError} />} />
+  );
 }
+
+type RemoteRow = { id: string; from_name: string; effect: Json };
 
 function useMedia(query: string) {
   const [on, setOn] = useState(() => matchMedia(query).matches);
@@ -145,18 +151,83 @@ function useMedia(query: string) {
   return on;
 }
 
-function Sheet({ name, id, campaignId, base, data, setData, content, isOwner }: { name: string; id: string; campaignId: string; base: Derived; data: CharacterData; setData: (fn: (x: CharacterData | undefined) => CharacterData | undefined) => void; content: Content; isOwner: boolean }) {
-  const [p, setP] = useState<Proto>({ hp: base.hp.max, temp: 0, hitDiceUsed: {}, death: { ok: 0, fail: 0 }, conditions: [], exhaustion: 0, notes: "", turn: NEW_TURN, effects: [], cast: [] });
+function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly, xpRule, saveState }: {
+  name: string; id: string; campaignId: string; data: CharacterData; update: (fn: (d: Draft) => Draft) => void; content: Content;
+  isOwner: boolean; readOnly: boolean; xpRule: boolean; saveState: ReactNode;
+}) {
+  const qc = useQueryClient();
+  // buffs other characters put on this one: character_effects rows, refreshed live
+  const remoteQ = useQuery({
+    queryKey: ["effects", id],
+    queryFn: async () => ((await supabase.from("character_effects").select("id, from_name, effect").eq("character_id", id).order("created_at")).data ?? []) as RemoteRow[],
+    refetchInterval: 60_000,
+  });
+  useEffect(() => {
+    const ch = supabase.channel(`effects:${id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "character_effects" }, () => void qc.invalidateQueries({ queryKey: ["effects", id] }))
+      .subscribe();
+    return () => { void supabase.removeChannel(ch); };
+  }, [id, qc]);
+  const remote = useMemo<ActiveEffect[]>(() => (remoteQ.data ?? []).map((r) => ({ ...(r.effect as unknown as ActiveEffect), uid: r.id, from: r.from_name, remoteId: r.id })), [remoteQ.data]);
+
+  // notes: the owner's own table row, saved a moment after typing stops
+  const notesQ = useQuery({
+    queryKey: ["notes", id], enabled: isOwner,
+    queryFn: async () => (await supabase.from("character_notes").select("body").eq("character_id", id).maybeSingle()).data?.body ?? "",
+  });
+  const [notes, setNotes] = useState<string | null>(null);
+  const notesTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saveNotes = (body: string) => {
+    setNotes(body); clearTimeout(notesTimer.current);
+    notesTimer.current = setTimeout(async () => {
+      const upd = await supabase.from("character_notes").update({ body }).eq("character_id", id).select("character_id");
+      if (!upd.error && !upd.data?.length) await supabase.from("character_notes").insert({ character_id: id, body });
+    }, 800);
+  };
+
   // `base` = the character without buffs; `d` = with every active effect applied. Comparing them colours the stats.
-  const d = useMemo(() => derive({ ...data, play: { ...data.play, effects: p.effects } }, content), [data, content, p.effects]);
-  useEffect(() => { if (p.hp > d.hp.max) setP((x) => ({ ...x, hp: d.hp.max })); }, [d.hp.max, p.hp]);
+  const own = data.play.effects ?? [];
+  const effects = useMemo(() => [...own, ...remote], [own, remote]);
+  const base = useMemo(() => derive({ ...data, play: { ...data.play, effects: [] } }, content), [data, content]);
+  const d = useMemo(() => derive({ ...data, play: { ...data.play, effects } }, content), [data, content, effects]);
+  const p: Proto = {
+    hp: Math.min(data.play.hp ?? d.hp.max, d.hp.max), temp: data.play.tempHp ?? 0, hitDiceUsed: data.play.hitDiceUsed ?? {},
+    death: data.play.deathSaves ?? { ok: 0, fail: 0 }, conditions: data.play.conditions ?? [], exhaustion: data.play.exhaustion ?? 0,
+    concentration: data.play.concentration, notes: notes ?? notesQ.data ?? "", turn: data.play.turn ?? NEW_TURN, effects, cast: data.play.cast ?? [],
+  };
+  const live = useRef({ remote, notes: p.notes, max: d.hp.max });
+  live.current = { remote, notes: p.notes, max: d.hp.max };
+
+  /** Change play state: saves CharacterData.play, the notes row, and ends buffs on others or from others that were removed. */
+  const setP: SetP = (fn) => update((dr) => {
+    const pl = dr.data.play, L = live.current;
+    const prev: Proto = {
+      hp: Math.min(pl.hp ?? L.max, L.max), temp: pl.tempHp ?? 0, hitDiceUsed: pl.hitDiceUsed ?? {}, death: pl.deathSaves ?? { ok: 0, fail: 0 },
+      conditions: pl.conditions ?? [], exhaustion: pl.exhaustion ?? 0, concentration: pl.concentration, notes: L.notes,
+      turn: pl.turn ?? NEW_TURN, effects: [...(pl.effects ?? []), ...L.remote], cast: pl.cast ?? [],
+    };
+    const next = fn(prev);
+    if (next.notes !== prev.notes) saveNotes(next.notes);
+    const gone = L.remote.filter((r) => !next.effects.some((e) => e.uid === r.uid)).map((r) => r.remoteId!);
+    if (gone.length) {
+      qc.setQueryData<RemoteRow[]>(["effects", id], (rows) => rows?.filter((r) => !gone.includes(r.id)));
+      void supabase.from("character_effects").delete().in("id", gone);
+    }
+    const ended = prev.cast.filter((c) => !next.cast.some((x) => x.uid === c.uid)).map((c) => c.uid);
+    if (ended.length) void supabase.from("character_effects").delete().eq("from_character_id", id).in("effect->>castUid", ended);
+    return { ...dr, data: { ...dr.data, play: {
+      ...pl, hp: next.hp, tempHp: next.temp, hitDiceUsed: next.hitDiceUsed, deathSaves: next.death, conditions: next.conditions,
+      exhaustion: next.exhaustion, concentration: next.concentration, turn: next.turn, effects: next.effects.filter((e) => !e.remoteId), cast: next.cast,
+    } } };
+  });
+  useEffect(() => { if (data.play.hp !== undefined && data.play.hp > d.hp.max) setP((x) => ({ ...x, hp: d.hp.max })); }, [d.hp.max, data.play.hp]);
   const party = useQuery({
     queryKey: ["party", campaignId],
-    queryFn: async () => (await supabase.from("characters").select("id, name, archived_at").eq("campaign_id", campaignId).order("name")).data ?? [],
+    queryFn: async () => (await supabase.rpc("campaign_party", { p_campaign: campaignId })).data ?? [],
   });
-  const allies = (party.data ?? []).filter((c) => c.id !== id && !c.archived_at).map((c) => ({ id: c.id, name: c.name }));
+  const allies = (party.data ?? []).filter((c) => c.id !== id).map((c) => ({ id: c.id, name: c.name }));
   const [asking, setAsking] = useState<{ title: string; hint?: string; confirm: (t: Target[]) => void } | null>(null);
-  const edit = { set: (fn: (c: CharacterData) => CharacterData) => setData((x) => (x ? fn(x) : x)) };
+  const edit = { set: (fn: (c: CharacterData) => CharacterData) => update((dr) => ({ ...dr, data: fn(dr.data) })) };
   const setPlay = (fn: (pl: CharacterData["play"]) => CharacterData["play"]) => edit.set((c) => ({ ...c, play: fn(c.play) }));
 
   // dice: digital rolls here, physical = the player rolls real dice and the toast says what to roll
@@ -202,6 +273,13 @@ function Sheet({ name, id, campaignId, base, data, setData, content, isOwner }: 
     const sum = summarize(fx);
     let next = (x: Proto) => x;
     const others: string[] = [];
+    const castUid = newUid();
+    const allyIds = targets.flatMap((t) => (t.kind === "ally" ? [t.id] : []));
+    if (allyIds.length) {
+      const effect = { ...fx, castUid } as unknown as NonNullable<Json>;
+      void supabase.from("character_effects").insert(allyIds.map((cid) => ({ character_id: cid, campaign_id: campaignId, from_character_id: id, from_name: name, effect })))
+        .then(({ error }) => { if (error) toast(`${fx.name} not delivered`, [info("Couldn't reach their sheet", error.message)]); });
+    }
     for (const t of targets) {
       if (t.kind === "self") {
         const own: ActiveEffect = { ...fx, uid: newUid(), from: "you" };
@@ -212,11 +290,11 @@ function Sheet({ name, id, campaignId, base, data, setData, content, isOwner }: 
           if (physical) lines.push({ label: "Temporary hit points", detail: extra.tempHp, note: "Roll it, then enter the total under Temp" });
           else { const r = rollDamage(extra.tempHp); const p2 = next; next = (x) => { const y = p2(x); return { ...y, temp: Math.max(y.temp, r.total) }; }; lines.push({ label: "Temporary hit points", total: r.total, detail: r.detail }); }
         }
-      } else if (t.kind === "ally") { others.push(t.name); lines.push(info(t.name, `${sum || fx.name}${sum ? "" : ""} · appears on their sheet once sheets save`)); }
+      } else if (t.kind === "ally") { others.push(t.name); lines.push(info(t.name, `${sum || fx.name} · added to their sheet`)); }
       else if (t.kind === "enemy") { others.push("an enemy"); lines.push(info("An enemy", `${sum || fx.name} · your DM tracks it on their side`)); }
     }
     if (others.length) {
-      const rec: CastRecord = { uid: newUid(), name: fx.name, targets: others, summary: sum || fx.note || "", concentration: !!fx.concentration };
+      const rec: CastRecord = { uid: castUid, name: fx.name, targets: others, summary: sum || fx.note || "", concentration: !!fx.concentration };
       const prev = next;
       next = (x) => { const y = prev(x); return { ...y, cast: [...y.cast, rec] }; };
     }
@@ -300,13 +378,14 @@ function Sheet({ name, id, campaignId, base, data, setData, content, isOwner }: 
 
   return (
     <div className="pb-24 md:pb-6">
-      <div className="mb-3 rounded-md border border-amber-400/60 bg-amber-100/60 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-        <strong>Prototype for sign-off.</strong> Click around freely: nothing on this page is saved. <Link to={`/character/${id}`} className="underline">Back to the character</Link>
+      <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
+        <Link to={`/character/${id}`} className="text-subtle hover:underline">Character details, editing and level-up</Link>
+        {readOnly ? <Badge tone="amber">Archived: read only</Badge> : <span className="ml-auto">{saveState}</span>}
       </div>
 
       <div className={`grid items-start gap-4 ${desktop && slots[1] ? "grid-cols-[minmax(0,1fr)_24rem_24rem]" : tablet ? "grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]" : ""}`}>
         <div className="min-w-0 space-y-4">
-          <Header name={name} d={d} base={base} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} />
+          <Header name={name} d={d} base={base} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} xpRule={xpRule} edit={edit} />
           <Rolling physical={physical} setPhysical={setDice} mode={mode} setMode={setMode} />
           <TurnCard d={d} p={p} setP={setP} dice={dice} />
           <Abilities d={d} base={base} p={p} dice={dice} />
@@ -374,7 +453,7 @@ function DiceMark({ p, kind }: { p: Proto; kind: RollKind }) {
   return <span className="ml-1 text-[0.7rem] font-medium text-sky-600 dark:text-sky-400" title={fx.map((e) => e.name).join(", ")}>{fx.map((e) => `${e.dice!.sign > 0 ? "+" : "−"}${e.dice!.die.replace(/^1d/, "d")}`).join(" ")}</span>;
 }
 
-function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs }: { name: string; d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay; openBuffs: () => void }) {
+function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule, edit }: { name: string; d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay; openBuffs: () => void; xpRule: boolean; edit: Edit }) {
   const [amt, setAmt] = useState("");
   const n = Math.max(0, Math.floor(Number(amt) || 0));
   const damage = () => {
@@ -416,6 +495,7 @@ function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs }: { na
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 className="text-2xl font-semibold">{name}</h1>
         <span className="text-sm text-muted">Level {d.level} · {[d.race?.name, d.classes.map((c) => `${c.name} ${c.level}`).join(" / ")].filter(Boolean).join(" · ")}</span>
+        {xpRule && <XpField d={d} data={data} edit={edit} dice={dice} />}
       </div>
 
       <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,18rem)_1fr]">
@@ -483,6 +563,31 @@ function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs }: { na
   );
 }
 
+type Edit = { set: (fn: (c: CharacterData) => CharacterData) => void };
+
+/** Experience points (campaigns using XP advancement, PHB p. 15). Adding XP shows when a level-up is due. */
+function XpField({ d, data, edit, dice }: { d: Derived; data: CharacterData; edit: Edit; dice: Dice }) {
+  const [add, setAdd] = useState("");
+  const next = XP_FOR_LEVEL[d.level];
+  const gain = () => {
+    const n = Math.floor(Number(add) || 0); if (!n) return;
+    const xp = Math.max(0, data.xp + n);
+    edit.set((c) => ({ ...c, xp }));
+    dice.toast("Experience", [info(n > 0 ? `+${n} XP` : `${n} XP`, `${xp}${next ? ` / ${next}` : ""} XP${next && xp >= next ? " · level up available" : ""}`)]);
+    setAdd("");
+  };
+  return (
+    <form className="ml-auto flex items-center gap-1.5 text-sm" onSubmit={(e) => { e.preventDefault(); gain(); }}>
+      <span className="text-subtle">XP</span>
+      <span className="font-medium tabular-nums">{data.xp}{next !== undefined && <span className="text-subtle"> / {next}</span>}</span>
+      {next !== undefined && data.xp >= next && <Link to={`../level-up`} relative="path" className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">Level up</Link>}
+      <input type="number" inputMode="numeric" aria-label="XP to add" placeholder="+XP" value={add} onChange={(e) => setAdd(e.target.value)}
+        className="w-20 rounded-md border border-line-strong bg-surface px-2 py-1 text-sm tabular-nums" />
+      <Button type="submit" variant="secondary" className="px-2 py-1 text-xs">Add</Button>
+    </form>
+  );
+}
+
 function DeathSaves({ p, setP, dice }: { p: Proto; setP: SetP; dice: Dice }) {
   const dead = p.death.fail >= 3, stable = p.death.ok >= 3;
   const box = (filled: boolean, tone: string) => <span className={`inline-block size-3.5 rounded-full border ${tone} ${filled ? "bg-current" : ""}`} />;
@@ -541,15 +646,11 @@ function Rolling({ physical, setPhysical, mode, setMode }: { physical: boolean; 
 
 // ------------------------------------------------------------------ turn: initiative, round, movement, action economy
 
-const NO_MOVE = ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"];
 
+/** derive() already applies exhaustion, conditions that stop movement and encumbrance. */
 function currentSpeed(d: Derived, p: Proto): { speed: number; why?: string } {
-  const stop = p.conditions.find((c) => NO_MOVE.includes(c));
-  if (stop) return { speed: 0, why: titleCase(stop) };
   if (p.hp === 0) return { speed: 0, why: "0 hit points" };
-  if (p.exhaustion >= 5) return { speed: 0, why: "exhaustion 5" };
-  if (p.exhaustion >= 2) return { speed: Math.floor(d.speed.walk / 2), why: "halved by exhaustion" };
-  return { speed: d.speed.walk };
+  return { speed: d.speed.walk, why: d.speedReasons.join(", ") || undefined };
 }
 
 function TurnCard({ d, p, setP, dice }: { d: Derived; p: Proto; setP: SetP; dice: Dice }) {
@@ -819,7 +920,12 @@ function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, ca
     );
     case "spells": return <SpellsPanel d={d} base={base} data={data} content={content} p={p} cast={cast} dice={dice} />;
     case "buffs": return <BuffsPanel p={p} setP={setP} content={content} dice={dice} applyCustom={applyCustom} receive={receive} />;
-    case "backpack": return <Backpack data={data} content={content} edit={edit} />;
+    case "backpack": return (
+      <div className="space-y-2">
+        <Carrying d={d} />
+        <Backpack data={data} content={content} edit={edit} />
+      </div>
+    );
     case "features": return <FeaturesPanel d={d} />;
     case "proficiencies": return (
       <Card title="Proficiencies & languages">
@@ -858,6 +964,22 @@ function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, ca
       </Card>
     );
   }
+}
+
+/** Carried weight against carrying capacity (PHB p. 176), with the campaign's encumbrance rule. */
+function Carrying({ d }: { d: Derived }) {
+  const e = d.encumbrance;
+  const pct = Math.min(100, Math.round((e.carried / Math.max(1, e.capacity)) * 100));
+  const label = { ok: "", encumbered: "Encumbered: −10 ft. speed", "heavily-encumbered": "Heavily encumbered: −20 ft. speed, disadvantage on Str/Dex/Con rolls", "over-capacity": "Over your carrying capacity" }[e.status];
+  return (
+    <div className="rounded-md border border-line bg-surface px-3 py-2 text-sm">
+      <div className="flex items-baseline justify-between"><span className="font-medium">Carrying</span><span className="tabular-nums">{e.carried} / {e.capacity} lb.</span></div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded bg-raised-2" aria-hidden="true">
+        <div className={`h-full ${e.status === "ok" ? "bg-green-600" : e.status === "encumbered" ? "bg-amber-500" : "bg-accent-solid"}`} style={{ width: `${pct}%` }} />
+      </div>
+      {label && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{label}{e.rule === "none" && e.status === "over-capacity" ? " (your campaign doesn't track encumbrance)" : ""}</p>}
+    </div>
+  );
 }
 
 function FeaturesPanel({ d }: { d: Derived }) {

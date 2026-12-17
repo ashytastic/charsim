@@ -47,7 +47,7 @@ export default function CharacterView() {
         </span>
         {canEdit && (
           <div className="ml-auto flex gap-2">
-            {data.complete && <Button variant="secondary" onClick={() => navigate(`/character/${id}/play`)}>Living sheet (prototype)</Button>}
+            {data.complete && <Button onClick={() => navigate(`/character/${id}/play`)}>Play</Button>}
             <Button variant="secondary" onClick={() => navigate(`/character/${id}/build`)}>Edit</Button>
             {data.complete && derived.level < 20 && <Button onClick={() => navigate(`/character/${id}/level-up`)}>Level up</Button>}
           </div>

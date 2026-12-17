@@ -1,338 +1,313 @@
-export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
 
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "17.2";
-  };
-  public: {
-    Tables: {
-      campaign_members: {
-        Row: {
-          campaign_id: string;
-          joined_at: string;
-          revoked_at: string | null;
-          role: Database["public"]["Enums"]["campaign_role"];
-          user_id: string;
-        };
-        ComputedFields: never;
-        Insert: {
-          campaign_id: string;
-          joined_at?: string;
-          revoked_at?: string | null;
-          role?: Database["public"]["Enums"]["campaign_role"];
-          user_id: string;
-        };
-        Update: {
-          campaign_id?: string;
-          joined_at?: string;
-          revoked_at?: string | null;
-          role?: Database["public"]["Enums"]["campaign_role"];
-          user_id?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "campaign_members_campaign_id_fkey";
-            columns: ["campaign_id"];
-            isOneToOne: false;
-            referencedRelation: "campaigns";
-            referencedColumns: ["id"];
-          },
-          {
-            foreignKeyName: "campaign_members_user_id_fkey";
-            columns: ["user_id"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          },
-        ];
-      };
-      campaigns: {
-        Row: {
-          archived_at: string | null;
-          created_at: string;
-          id: string;
-          name: string;
-          settings: NonNullable<Json>;
-        };
-        ComputedFields: never;
-        Insert: {
-          archived_at?: string | null;
-          created_at?: string;
-          id?: string;
-          name: string;
-          settings?: NonNullable<Json>;
-        };
-        Update: {
-          archived_at?: string | null;
-          created_at?: string;
-          id?: string;
-          name?: string;
-          settings?: NonNullable<Json>;
-        };
-        Relationships: [];
-      };
-      characters: {
-        Row: {
-          archived_at: string | null;
-          campaign_id: string;
-          created_at: string;
-          data: NonNullable<Json>;
-          id: string;
-          name: string;
-          owner_id: string;
-          updated_at: string;
-        };
-        ComputedFields: never;
-        Insert: {
-          archived_at?: string | null;
-          campaign_id: string;
-          created_at?: string;
-          data?: NonNullable<Json>;
-          id?: string;
-          name?: string;
-          owner_id?: string;
-          updated_at?: string;
-        };
-        Update: {
-          archived_at?: string | null;
-          campaign_id?: string;
-          created_at?: string;
-          data?: NonNullable<Json>;
-          id?: string;
-          name?: string;
-          owner_id?: string;
-          updated_at?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "characters_campaign_id_owner_id_fkey";
-            columns: ["campaign_id", "owner_id"];
-            isOneToOne: false;
-            referencedRelation: "campaign_members";
-            referencedColumns: ["campaign_id", "user_id"];
-          },
-        ];
-      };
-      content: {
-        Row: {
-          book: string;
-          collection: string;
-          data: NonNullable<Json>;
-          id: string;
-        };
-        ComputedFields: never;
-        Insert: {
-          book: string;
-          collection: string;
-          data: NonNullable<Json>;
-          id: string;
-        };
-        Update: {
-          book?: string;
-          collection?: string;
-          data?: NonNullable<Json>;
-          id?: string;
-        };
-        Relationships: [];
-      };
-      license_codes: {
-        Row: {
-          campaign_id: string;
-          code: string;
-          created_at: string;
-          expires_at: string;
-          note: string | null;
-          redeemed_at: string | null;
-          redeemed_by: string | null;
-          revoked_at: string | null;
-        };
-        ComputedFields: never;
-        Insert: {
-          campaign_id: string;
-          code?: string;
-          created_at?: string;
-          expires_at?: string;
-          note?: string | null;
-          redeemed_at?: string | null;
-          redeemed_by?: string | null;
-          revoked_at?: string | null;
-        };
-        Update: {
-          campaign_id?: string;
-          code?: string;
-          created_at?: string;
-          expires_at?: string;
-          note?: string | null;
-          redeemed_at?: string | null;
-          redeemed_by?: string | null;
-          revoked_at?: string | null;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "license_codes_campaign_id_fkey";
-            columns: ["campaign_id"];
-            isOneToOne: false;
-            referencedRelation: "campaigns";
-            referencedColumns: ["id"];
-          },
-          {
-            foreignKeyName: "license_codes_redeemed_by_fkey";
-            columns: ["redeemed_by"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          },
-        ];
-      };
-      profiles: {
-        Row: {
-          created_at: string;
-          display_name: string;
-          id: string;
-          is_admin: boolean;
-        };
-        ComputedFields: never;
-        Insert: {
-          created_at?: string;
-          display_name?: string;
-          id: string;
-          is_admin?: boolean;
-        };
-        Update: {
-          created_at?: string;
-          display_name?: string;
-          id?: string;
-          is_admin?: boolean;
-        };
-        Relationships: [];
-      };
-    };
-    Views: {
-      [_ in never]: never;
-    };
-    Functions: {
-      redeem_license: { Args: { p_code: string }; Returns: string };
-    };
-    Enums: {
-      campaign_role: "dm" | "player";
-    };
-    CompositeTypes: {
-      [_ in never]: never;
-    };
-  };
-};
+    PostgrestVersion: '17.2'
+  }
+  "public": {
+          Tables: {
+            "campaign_members": {
+                  Row: {
+                    "campaign_id": string,"joined_at": string,"revoked_at": string | null,"role": Database["public"]['Enums']["campaign_role"],"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campaign_id": string,"joined_at"?: string,"revoked_at"?: string | null,"role"?: Database["public"]['Enums']["campaign_role"],"user_id": string
+                  }
+                  Update: {
+                    "campaign_id"?: string,"joined_at"?: string,"revoked_at"?: string | null,"role"?: Database["public"]['Enums']["campaign_role"],"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "campaign_members_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "campaign_members_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"campaigns": {
+                  Row: {
+                    "archived_at": string | null,"created_at": string,"id": string,"name": string,"settings": NonNullable<Json>
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"created_at"?: string,"id"?: string,"name": string,"settings"?: NonNullable<Json>
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"created_at"?: string,"id"?: string,"name"?: string,"settings"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"character_effects": {
+                  Row: {
+                    "campaign_id": string,"character_id": string,"created_at": string,"created_by": string,"effect": NonNullable<Json>,"from_character_id": string | null,"from_name": string,"id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campaign_id": string,"character_id": string,"created_at"?: string,"created_by"?: string,"effect": NonNullable<Json>,"from_character_id"?: string | null,"from_name": string,"id"?: string
+                  }
+                  Update: {
+                    "campaign_id"?: string,"character_id"?: string,"created_at"?: string,"created_by"?: string,"effect"?: NonNullable<Json>,"from_character_id"?: string | null,"from_name"?: string,"id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "character_effects_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "character_effects_character_id_fkey"
+      columns: ["character_id"]
+isOneToOne: false
+      referencedRelation: "characters"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "character_effects_from_character_id_fkey"
+      columns: ["from_character_id"]
+isOneToOne: false
+      referencedRelation: "characters"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"character_notes": {
+                  Row: {
+                    "body": string,"character_id": string,"owner_id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body"?: string,"character_id": string,"owner_id"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "body"?: string,"character_id"?: string,"owner_id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "character_notes_character_id_fkey"
+      columns: ["character_id"]
+isOneToOne: true
+      referencedRelation: "characters"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"characters": {
+                  Row: {
+                    "archived_at": string | null,"campaign_id": string,"created_at": string,"data": NonNullable<Json>,"id": string,"name": string,"owner_id": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"campaign_id": string,"created_at"?: string,"data"?: NonNullable<Json>,"id"?: string,"name"?: string,"owner_id"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"campaign_id"?: string,"created_at"?: string,"data"?: NonNullable<Json>,"id"?: string,"name"?: string,"owner_id"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "characters_campaign_id_owner_id_fkey"
+      columns: ["campaign_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "campaign_members"
+      referencedColumns: ["campaign_id","user_id"]
+    }
+                  ]
+                },"content": {
+                  Row: {
+                    "book": string,"collection": string,"data": NonNullable<Json>,"id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "book": string,"collection": string,"data": NonNullable<Json>,"id": string
+                  }
+                  Update: {
+                    "book"?: string,"collection"?: string,"data"?: NonNullable<Json>,"id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"license_codes": {
+                  Row: {
+                    "campaign_id": string,"code": string,"created_at": string,"expires_at": string,"note": string | null,"redeemed_at": string | null,"redeemed_by": string | null,"revoked_at": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campaign_id": string,"code"?: string,"created_at"?: string,"expires_at"?: string,"note"?: string | null,"redeemed_at"?: string | null,"redeemed_by"?: string | null,"revoked_at"?: string | null
+                  }
+                  Update: {
+                    "campaign_id"?: string,"code"?: string,"created_at"?: string,"expires_at"?: string,"note"?: string | null,"redeemed_at"?: string | null,"redeemed_by"?: string | null,"revoked_at"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "license_codes_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "license_codes_redeemed_by_fkey"
+      columns: ["redeemed_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"profiles": {
+                  Row: {
+                    "created_at": string,"display_name": string,"id": string,"is_admin": boolean
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"display_name"?: string,"id": string,"is_admin"?: boolean
+                  }
+                  Update: {
+                    "created_at"?: string,"display_name"?: string,"id"?: string,"is_admin"?: boolean
+                  }
+                  Relationships: [
+                    
+                  ]
+                }
+          }
+          Views: {
+            [_ in never]: never
+          }
+          Functions: {
+            "campaign_party":
+{ Args: { "p_campaign": string }; Returns: {
+              "id": string,"name": string,"owner_id": string
+            }[]
+                           },
+"redeem_license":
+{ Args: { "p_code": string }; Returns: string
+                           }
+          }
+          Enums: {
+            "campaign_role": "dm"|"player"
+          }
+          CompositeTypes: {
+            [_ in never]: never
+          }
+        }
+}
 
-type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">;
+type DatabaseWithoutInternals = Omit<Database, '__InternalSupabase'>
 
-type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">];
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
 
 export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends (DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals;
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never) = never,
+    : never = never
 > = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
   ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
       DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
-      Row: infer R;
+      Row: infer R
     }
     ? R
     : never
   : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
-    ? (DefaultSchema["Tables"] & DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
-        Row: infer R;
-      }
-      ? R
-      : never
-    : never;
+  ? (DefaultSchema["Tables"] & DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : never
 
 export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends (DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals;
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never) = never,
+    : never = never
 > = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
   ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Insert: infer I;
+      Insert: infer I
     }
     ? I
     : never
   : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
-    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Insert: infer I;
-      }
-      ? I
-      : never
-    : never;
+  ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : never
 
 export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends (DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals;
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never) = never,
+    : never = never
 > = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
   ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Update: infer U;
+      Update: infer U
     }
     ? U
     : never
   : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
-    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Update: infer U;
-      }
-      ? U
-      : never
-    : never;
+  ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : never
 
 export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals;
+  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never) = never,
+    : never = never
 > = DefaultSchemaEnumNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
   ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
   : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
-    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
-    : never;
+  ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+  : never
 
 export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals;
+  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never) = never,
+    : never = never
 > = PublicCompositeTypeNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
   ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
   : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
-    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
-    : never;
+  ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+  : never
 
 export const Constants = {
-  public: {
-    Enums: {
-      campaign_role: ["dm", "player"],
-    },
-  },
-} as const;
+  "public": {
+          Enums: {
+            "campaign_role": ["dm", "player"]
+          }
+        }
+} as const

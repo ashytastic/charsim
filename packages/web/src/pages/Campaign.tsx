@@ -94,7 +94,7 @@ export default function Campaign() {
                     <ul className="mt-1 ml-4 space-y-0.5 text-sm">
                       {chars.map((c) => (
                         <li key={c.id}>
-                          <Link to={`/character/${c.id}`} className="text-ink-2 hover:text-accent">{c.name}</Link>{" "}
+                          <Link to={`/character/${c.id}${(c.data as { complete?: boolean } | null)?.complete && !c.archived_at ? "/play" : ""}`} className="text-ink-2 hover:text-accent">{c.name}</Link>{" "}
                           <span className="text-xs text-subtle">{summary(c.data).text}</span>{" "}
                           {c.archived_at && <Badge tone="amber">Archived</Badge>}
                         </li>

@@ -40,7 +40,27 @@ export type PlayState = {
   resourcesUsed: Record<string, number>;
   /** Buffs and debuffs on this character right now (spells cast on it, custom effects). derive() applies them. */
   effects?: ActiveEffect[];
+  /** Current hit points; undefined = at the maximum. */
+  hp?: number;
+  tempHp: number;
+  /** Spent hit dice per die ("d10": 1). */
+  hitDiceUsed: Record<string, number>;
+  deathSaves: { ok: number; fail: number };
+  /** Condition ids (prone, grappled…). derive() applies the ones that stop movement. */
+  conditions: string[];
+  /** Exhaustion level 0–6; derive() applies its effects (PHB p. 291). */
+  exhaustion: number;
+  /** Name of the spell being concentrated on. */
+  concentration?: string;
+  /** Combat turn tracking (round, initiative, movement, action economy). */
+  turn?: TurnState;
+  /** Effects this character put on others (party members or enemies), so ending concentration can end them. */
+  cast?: CastRecord[];
 };
+
+export type TurnState = { active: boolean; round: number; init?: number; moved: number; dash: number; difficult: boolean; action: boolean; bonus: boolean; reaction: boolean };
+/** rowIds: character_effects rows created on party members' sheets for this cast. */
+export type CastRecord = { uid: string; name: string; targets: string[]; summary: string; concentration: boolean; rowIds?: string[] };
 
 /** One active buff/debuff: engine effects plus d20 dice (Bless) the sheet adds to rolls. */
 export type ActiveEffect = {
@@ -54,6 +74,8 @@ export type ActiveEffect = {
   dice?: { die: string; sign: 1 | -1; on: ("attack" | "save" | "check")[]; once?: boolean };
   concentration?: boolean;
   note?: string;
+  /** Set on effects another character put on this one (row id in character_effects); not stored in CharacterData. */
+  remoteId?: string;
 };
 
 export type CharacterDetails = {
@@ -105,7 +127,7 @@ export const emptyCharacter = (): CharacterData => ({
   inventory: [],
   coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 },
   customAttacks: [],
-  play: { inspiration: false, slotsUsed: [], pactUsed: 0, resourcesUsed: {} },
+  play: { inspiration: false, slotsUsed: [], pactUsed: 0, resourcesUsed: {}, tempHp: 0, hitDiceUsed: {}, deathSaves: { ok: 0, fail: 0 }, conditions: [], exhaustion: 0 },
   details: {},
   xp: 0,
 });

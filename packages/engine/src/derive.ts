@@ -81,6 +81,10 @@ export type Derived = {
   critMin: number;
   feats: string[];
   choices: ChoiceSlot[];
+  /** Carried weight (lb.) against carrying capacity, and the campaign's encumbrance rule applied to speed. */
+  encumbrance: { carried: number; capacity: number; status: "ok" | "encumbered" | "heavily-encumbered" | "over-capacity"; rule: "none" | "standard" | "variant" };
+  /** Why walking speed is lower than usual (exhaustion, grappled, encumbered…). */
+  speedReasons: string[];
   /** Things the player still has to do, or that break the rules. */
   issues: string[];
   pointBuySpent: number;
@@ -473,6 +477,35 @@ export function derive(ch: CharacterData, content: Content): Derived {
   if (speedFactor !== 1) for (const k of Object.keys(speed)) speed[k] = Math.floor(speed[k]! * speedFactor);
   for (const [s, v] of Object.entries(senseBonus)) senses[s] = (senses[s] ?? 0) + v;
 
+  // ---------------- carrying capacity (PHB p. 176): Strength × 15, doubled per size above Medium, halved for Tiny;
+  // Powerful Build counts one size larger. Variant encumbrance: over 5 × Str −10 ft., over 10 × Str −20 ft. and disadvantage.
+  const speedReasons: string[] = [];
+  const SIZE_STEP: Record<string, number> = { tiny: -1, small: 0, medium: 0, large: 1, huge: 2, gargantuan: 3 };
+  const sizeStep = (SIZE_STEP[String(race?.size ?? "medium").toLowerCase()] ?? 0) + (features.some((f) => f.id.endsWith("/powerful-build")) ? 1 : 0);
+  const sizeFactor = sizeStep < 0 ? 0.5 : 2 ** sizeStep;
+  const coinCount = ch.coins.cp + ch.coins.sp + ch.coins.ep + ch.coins.gp + ch.coins.pp;
+  const carried = Math.round((ch.inventory.reduce((w, i) => w + (i.item ? content.items.get(i.item)?.weightLb ?? 0 : 0) * i.qty, 0) + coinCount / 50) * 100) / 100;
+  const capacity = score.str * 15 * sizeFactor;
+  let encStatus: Derived["encumbrance"]["status"] = "ok";
+  if (settings.encumbrance === "variant") {
+    if (carried > score.str * 10 * sizeFactor) {
+      encStatus = "heavily-encumbered"; speed.walk = Math.max(0, speed.walk! - 20); speedReasons.push("heavily encumbered (−20 ft.)");
+      advantages.push("Disadvantage: ability checks, attack rolls and saving throws that use Strength, Dexterity or Constitution (heavily encumbered)");
+    } else if (carried > score.str * 5 * sizeFactor) { encStatus = "encumbered"; speed.walk = Math.max(0, speed.walk! - 10); speedReasons.push("encumbered (−10 ft.)"); }
+  }
+  if (carried > capacity) {
+    encStatus = "over-capacity";
+    if (settings.encumbrance !== "none") { speed.walk = Math.min(speed.walk!, 5); speedReasons.push("over carrying capacity: push or drag only (5 ft.)"); }
+  }
+
+  // ---------------- exhaustion (PHB p. 291) and conditions that stop movement
+  const exhaustion = ch.play?.exhaustion ?? 0;
+  if (exhaustion >= 1) advantages.push("Disadvantage: ability checks (exhaustion)");
+  if (exhaustion >= 3) advantages.push("Disadvantage: attack rolls and saving throws (exhaustion)");
+  if (exhaustion >= 2 && exhaustion < 5) { for (const k of Object.keys(speed)) speed[k] = Math.floor(speed[k]! / 2); speedReasons.push("halved by exhaustion"); }
+  const stop = exhaustion >= 5 ? "exhaustion" : (ch.play?.conditions ?? []).find((c) => ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"].includes(c));
+  if (stop) { for (const k of Object.keys(speed)) speed[k] = 0; speedReasons.push(stop === "exhaustion" ? "exhaustion 5" : titleCase(stop)); }
+
   // ---------------- HP
   const perLevel: number[] = [];
   const hitDice: Record<string, number> = {};
@@ -482,7 +515,8 @@ export function derive(ch: CharacterData, content: Content): Derived {
     const roll = i === 0 ? die : l.hp ?? Math.floor(die / 2) + 1;
     perLevel.push(Math.max(1, roll + mod.con));
   });
-  const hpMax = perLevel.reduce((a, b) => a + b, 0) + hpBonus;
+  let hpMax = perLevel.reduce((a, b) => a + b, 0) + hpBonus;
+  if (exhaustion >= 4) hpMax = Math.floor(hpMax / 2);
 
   // ---------------- AC
   const acOptions: { value: number; formula: string }[] = [];
@@ -611,6 +645,8 @@ export function derive(ch: CharacterData, content: Content): Derived {
       insight: 10 + skills.insight.bonus,
     },
     hp: { max: hpMax, perLevel, hitDice },
+    encumbrance: { carried, capacity, status: encStatus, rule: settings.encumbrance },
+    speedReasons,
     ac: { value: acValue, formula: acFormula },
     initiative: mod.dex + halfFor("dex") + (bonuses.initiative ?? 0),
     speed, senses,

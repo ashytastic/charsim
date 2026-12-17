@@ -147,3 +147,35 @@ describe.skipIf(!hasContent)("living sheet buffs (spell-effects)", () => {
     expect(w.defenses.resistances).toContain("fire");
   });
 });
+
+describe.skipIf(!hasContent)("living sheet: carrying, exhaustion, conditions", () => {
+  const rows = hasContent ? loadRows() : [];
+  const make = (race: string, enc: "none" | "standard" | "variant", play: Partial<CharacterData["play"]> = {}, gold = 0) => {
+    const content = new Content(rows, { ...DEFAULT_SETTINGS, encumbrance: enc });
+    const ch = emptyCharacter();
+    ch.race = { id: race }; ch.background = "soldier"; ch.levels = [{ class: "fighter" }];
+    ch.abilities.base = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+    ch.coins.gp = gold;
+    ch.play = { ...ch.play, ...play };
+    return derive(ch, content);
+  };
+  it("capacity is Str × 15, doubled by Powerful Build (PHB p. 176, VGM goliath)", () => {
+    const h = make("human", "none");
+    expect(h.encumbrance.capacity).toBe(h.abilities.str.score * 15);
+    if (rows.some((r) => r.id === "goliath")) { const g = make("goliath", "none"); expect(g.encumbrance.capacity).toBe(g.abilities.str.score * 30); }
+  });
+  it("variant encumbrance slows by 10 and 20 feet (PHB p. 176)", () => {
+    const light = make("human", "variant");
+    const str = light.abilities.str.score;
+    expect(make("human", "variant", {}, (str * 5 + 1) * 50).speed.walk).toBe(light.speed.walk - 10); // coins: 50 per lb.
+    const heavy = make("human", "variant", {}, (str * 10 + 1) * 50);
+    expect([heavy.speed.walk, heavy.encumbrance.status]).toEqual([light.speed.walk - 20, "heavily-encumbered"]);
+    expect(make("human", "none", {}, (str * 10 + 1) * 50).speed.walk).toBe(light.speed.walk);
+  });
+  it("exhaustion halves speed at 2 and hit point maximum at 4; grappled means speed 0 (PHB p. 291, 290)", () => {
+    const fresh = make("human", "none");
+    expect(make("human", "none", { exhaustion: 2 }).speed.walk).toBe(fresh.speed.walk / 2);
+    expect(make("human", "none", { exhaustion: 4 }).hp.max).toBe(Math.floor(fresh.hp.max / 2));
+    expect(make("human", "none", { conditions: ["grappled"] }).speed.walk).toBe(0);
+  });
+});
