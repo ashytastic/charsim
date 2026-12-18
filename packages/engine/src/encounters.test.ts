@@ -6,7 +6,7 @@ import { emptyCharacter } from "./character.ts";
 import { hasContent, loadRows } from "./load-test-content.ts";
 import {
   applyRewards, evaluate, generate, levelThresholds, magicStrength, multiplierFor, partyBudget, rerollGroup, rollHoard, rollIndividual,
-  splitCoins, targetTier, type PartyMember,
+  splitCoins, targetTier, tidyCoins, type PartyMember,
 } from "./encounters.ts";
 import { merge3 } from "./merge.ts";
 
@@ -97,6 +97,7 @@ describe.skipIf(!hasContent)("encounters (DMG pp. 82–83) and treasure (pp. 136
     for (let s = 1; s <= 200; s++) {
       const h = rollHoard(tables, [2, 7, 13, 18][s % 4]!, nameOf, seeded(s));
       expect(h.coins.gp + h.coins.cp + h.coins.sp + h.coins.pp).toBeGreaterThan(0);
+      expect(h.coins.cp < 10 && h.coins.sp < 10, JSON.stringify(h.coins)).toBe(true); // tidied into bigger coins
       for (const it of h.items) {
         if (it.magic) { magic++; expect(content.magicItems.has(it.magic), it.magic).toBe(true); }
         else { valuables++; expect(it.valueGp).toBeGreaterThan(0); }
@@ -106,7 +107,11 @@ describe.skipIf(!hasContent)("encounters (DMG pp. 82–83) and treasure (pp. 136
     expect(valuables).toBeGreaterThan(20);
   });
   it("splits coins and applies rewards", () => {
-    expect(splitCoins({ cp: 10, sp: 0, ep: 0, gp: 7, pp: 1 }, 3)).toEqual([{ cp: 4, sp: 0, ep: 0, gp: 3, pp: 1 }, { cp: 3, sp: 0, ep: 0, gp: 2, pp: 0 }, { cp: 3, sp: 0, ep: 0, gp: 2, pp: 0 }]);
+    expect(tidyCoins({ cp: 2100, sp: 0, ep: 3, gp: 0, pp: 2 })).toEqual({ cp: 0, sp: 0, ep: 3, gp: 21, pp: 2 });
+    expect(tidyCoins({ cp: 2345, sp: 17, ep: 0, gp: 1, pp: 0 })).toEqual({ cp: 5, sp: 1, ep: 0, gp: 26, pp: 0 }); // 17 + 234 = 251 sp
+    // 2,100 cp + 7 gp between 4: 2,800 cp of value → 700 cp each = 7 gp; platinum coin by coin
+    expect(splitCoins({ cp: 2100, sp: 0, ep: 0, gp: 7, pp: 1 }, 4)).toEqual([{ cp: 0, sp: 0, ep: 0, gp: 7, pp: 1 }, { cp: 0, sp: 0, ep: 0, gp: 7, pp: 0 }, { cp: 0, sp: 0, ep: 0, gp: 7, pp: 0 }, { cp: 0, sp: 0, ep: 0, gp: 7, pp: 0 }]);
+    expect(splitCoins({ cp: 10, sp: 0, ep: 0, gp: 7, pp: 0 }, 3)).toEqual([{ cp: 7, sp: 3, ep: 0, gp: 2, pp: 0 }, { cp: 7, sp: 3, ep: 0, gp: 2, pp: 0 }, { cp: 6, sp: 3, ep: 0, gp: 2, pp: 0 }]);
     const ch = applyRewards(emptyCharacter(), { coins: { cp: 0, sp: 0, ep: 0, gp: 12, pp: 0 }, xp: 250, items: [{ uid: "x", name: "Weapon, +1", qty: 1, magic: "weapon-plus", variant: "weapon-plus-1", item: "longsword" }, { uid: "y", name: "Azurite (10 gp gemstone)", qty: 2, valueGp: 10 }] });
     expect(ch.coins.gp).toBe(12);
     expect(ch.xp).toBe(250);

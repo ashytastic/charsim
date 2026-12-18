@@ -8,7 +8,7 @@ import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ABILITIES, CHOICES, TIERS, TIER_NAMES, applyRewards, crText, emptyCharacter, emptyCoins, evaluate, generate, magicItemView,
-  magicStrength, normalizeCharacter, partyBudget, rerollGroup, rollHoard, rollIndividual, signed, splitCoins, targetTier, titleCase,
+  magicStrength, normalizeCharacter, partyBudget, rerollGroup, rollHoard, rollIndividual, signed, splitCoins, targetTier, tidyCoins, titleCase,
   type CharacterData, type Choice, type Coins, type Content, type Group, type InventoryItem, type PartyMember, type RewardItem, type Rewards,
 } from "@dnd/engine";
 import { ENVIRONMENTS, type Monster } from "@dnd/schema";
@@ -172,7 +172,7 @@ function Editor({ cur, set, setData, content, monsters, tables, live, xpMode, sa
   const addRolled = (r: Rewards) => {
     const coins = { ...e.rewards.coins };
     for (const k of COINS) coins[k] += r.coins[k];
-    setRewards({ coins, items: [...e.rewards.items, ...r.items] });
+    setRewards({ coins: tidyCoins(coins), items: [...e.rewards.items, ...r.items] });
   };
 
   const recipients = party.map((m) => m.id);
@@ -328,9 +328,10 @@ function Editor({ cur, set, setData, content, monsters, tables, live, xpMode, sa
           <Button variant="secondary" disabled={!crs.length} onClick={() => addRolled(rollIndividual(tables, crs))}>Roll individual treasure</Button>
           <Button variant="secondary" disabled={!crs.length} onClick={() => addRolled(rollHoard(tables, Math.max(...crs), nameOf))}>Roll a treasure hoard</Button>
           <Button variant="secondary" onClick={() => setAdding(true)}>Add an item</Button>
+          <Button variant="ghost" title="10 cp → 1 sp, 10 sp → 1 gp" onClick={() => setRewards({ coins: tidyCoins(e.rewards.coins) })}>Tidy coins</Button>
           <Button variant="ghost" onClick={() => setRewards({ coins: emptyCoins(), items: [] })}>Clear</Button>
         </div>
-        <p className="mt-1 text-xs text-subtle">Individual treasure rolls once per monster by its challenge rating; a hoard uses the strongest monster's (DMG pp. 136–139). Rolls add to what's here; edit anything.</p>
+        <p className="mt-1 text-xs text-subtle">Individual treasure rolls once per monster by its challenge rating; a hoard uses the strongest monster's (DMG pp. 136–139). Rolls add to what's here, with copper and silver exchanged for bigger coins; edit anything.</p>
 
         <div className="mt-3 grid grid-cols-5 gap-2">
           {COINS.map((k) => (
@@ -360,7 +361,7 @@ function Editor({ cur, set, setData, content, monsters, tables, live, xpMode, sa
         )}
 
         <div className="mt-4 border-t border-line pt-3 text-sm">
-          <p>Coins: {coinText(e.rewards.coins)}{recipients.length > 1 ? `, split evenly between ${recipients.length} (leftover coins go to the first names)` : ""}.</p>
+          <p>Coins: {coinText(e.rewards.coins)}{recipients.length > 1 ? `, split evenly between ${recipients.length}: ${coinText(splitCoins(e.rewards.coins, recipients.length)[0]!)} each${splitCoins(e.rewards.coins, recipients.length).some((c) => coinText(c) !== coinText(splitCoins(e.rewards.coins, recipients.length)[0]!)) ? " (a coin or two less for the last names)" : ""}` : ""}.</p>
           <p>{xpMode ? <>XP: <strong className="tabular-nums">{rawXp.toLocaleString()}</strong> for the monsters{recipients.length ? <>, <strong className="tabular-nums">{xpEach.toLocaleString()}</strong> each</> : null}.</> : <span className="text-subtle">This campaign uses milestone levelling: no XP is given.</span>}</p>
           {unassigned.length > 0 && <p className="text-amber-700 dark:text-amber-300">{unassigned.length} item{unassigned.length === 1 ? "" : "s"} not given to anyone yet: {unassigned.length === 1 ? "it stays" : "they stay"} with the encounter.</p>}
           {e.awarded && <p className="text-emerald-700 dark:text-emerald-300">Already given on {new Date(e.awarded.at).toLocaleString()}.</p>}

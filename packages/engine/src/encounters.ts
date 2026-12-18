@@ -296,7 +296,7 @@ export function rollIndividual(tables: RollTable[], crs: number[], rng: Rng = Ma
     const row = rowFor(t.rows, 1 + Math.floor(rng() * dieSides(t.die)));
     for (const k of COIN_KEYS) if (row.coins?.[k]) coins[k] += qty(row.coins[k]!, rng);
   }
-  return { coins, items: [], xp: 0 };
+  return { coins: tidyCoins(coins), items: [], xp: 0 };
 }
 
 /** Treasure Hoard (DMG pp. 137–139), by the challenge rating of the strongest monster. */
@@ -312,18 +312,30 @@ export function rollHoard(tables: RollTable[], cr: number, nameOf: NameOf, rng: 
     const n = qty(mi.qty, rng);
     for (let i = 0; i < n; i++) { const it = rollMagicTable(tables, mi.table, rng, nameOf); if (it) items.push(it); }
   }
-  return { coins, items, xp: 0 };
+  return { coins: tidyCoins(coins), items, xp: 0 };
 }
 
-/** Coins split as evenly as possible; leftover coins go one each to the first recipients. */
+/** Exchanges copper and silver up to the biggest coin they exactly make (10 cp = 1 sp, 10 sp = 1 gp, PHB p. 143). Electrum and platinum stay as they are. */
+export function tidyCoins(c: Coins): Coins {
+  const sp = c.sp + Math.floor(c.cp / 10);
+  return { cp: c.cp % 10, sp: sp % 10, ep: c.ep, gp: c.gp + Math.floor(sp / 10), pp: c.pp };
+}
+
+/**
+ * Splits coins as evenly as possible: copper, silver and gold by their total value (each share then tidied into the
+ * biggest coins), electrum and platinum coin by coin. Anything that doesn't divide goes one coin each to the first names.
+ */
 export function splitCoins(coins: Coins, n: number): Coins[] {
   const out = Array.from({ length: n }, emptyCoins);
   if (!n) return out;
-  for (const k of COIN_KEYS) {
-    const each = Math.floor(coins[k] / n), rest = coins[k] - each * n;
-    out.forEach((c, i) => { c[k] = each + (i < rest ? 1 : 0); });
+  const value = coins.cp + coins.sp * 10 + coins.gp * 100;
+  const each = Math.floor(value / n), rest = value - each * n;
+  out.forEach((c, i) => { c.cp = each + (i < rest ? 1 : 0); });
+  for (const k of ["ep", "pp"] as const) {
+    const per = Math.floor(coins[k] / n), left = coins[k] - per * n;
+    out.forEach((c, i) => { c[k] = per + (i < left ? 1 : 0); });
   }
-  return out;
+  return out.map(tidyCoins);
 }
 
 /** Adds coins, items and XP to a character (rewards land unequipped and unattuned). */
