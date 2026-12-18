@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Ability, Effect } from "@dnd/schema";
 import {
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
-  newUid, normalizeSettings, spellRoll, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
+  newUid, normalizeSettings, rechargeAtDawn, spellRoll, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
   type Companion, type CompanionKind, type CreatureView, type WildShapeState, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
 } from "@dnd/engine";
 import { useAuth } from "../lib/auth";
@@ -18,7 +18,7 @@ import type { Json } from "../lib/database.types";
 import { SaveIndicator } from "./builder/Builder";
 import { supabase } from "../lib/supabase";
 import { useCampaignContent, useMonsters } from "../lib/content";
-import { rollDie } from "../lib/dice";
+import { cryptoRng, rollDie } from "../lib/dice";
 import { Badge, Button, Card, Disclosure, ErrorText, Prose, Select, Source, Spinner } from "../components/ui";
 import { Backpack, Pips, ProfDot, ordinal } from "../components/Summary";
 import { SpellCard } from "../components/SpellCard";
@@ -42,7 +42,8 @@ type Proto = {
 };
 
 type Target = { kind: "self" } | { kind: "ally"; id: string; name: string } | { kind: "enemy" } | { kind: "none" };
-type RollKind = "attack" | "save" | "check";
+/** initiative = a Dexterity check that also takes initiative-only dice (Gift of Alacrity). */
+type RollKind = "attack" | "save" | "check" | "initiative";
 
 /** Concentration ends: your own concentration buffs on yourself and on others end with it. */
 const dropConc = (x: Proto): Proto => ({ ...x, concentration: undefined, effects: x.effects.filter((e) => !(e.concentration && e.from === "you")), cast: x.cast.filter((c) => !c.concentration) });
@@ -353,8 +354,9 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     d20(label, mod, kind) {
       const m = mode; setMode("normal");
       // Bless, Bane, Guidance…: dice from active effects that apply to this kind of roll
-      const extra = kind ? p.effects.filter((e) => e.dice?.on.includes(kind)) : [];
-      if (extra.some((e) => e.dice!.once)) setP((x) => ({ ...x, effects: x.effects.filter((e) => !(e.dice?.once && e.dice.on.includes(kind!))) }));
+      const applies = (on: RollKind[]) => !!kind && (on.includes(kind) || (kind === "initiative" && on.includes("check")));
+      const extra = kind ? p.effects.filter((e) => e.dice && applies(e.dice.on)) : [];
+      if (extra.some((e) => e.dice!.once)) setP((x) => ({ ...x, effects: x.effects.filter((e) => !(e.dice?.once && applies(e.dice.on))) }));
       const sign = (n: number) => (n > 0 ? "+" : "−");
       if (physical) {
         const plus = extra.map((e) => ` ${sign(e.dice!.sign)} ${e.dice!.die} (${e.name})`).join("");
@@ -380,6 +382,20 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     toast,
   };
   const setDice = (v: boolean) => { setPhysical(v); localStorage.setItem("sheet:dice", v ? "physical" : "digital"); };
+
+  // Aid and other flat hit point bonuses from a party member raise current HP too (PHB p. 211), once per effect row
+  useEffect(() => {
+    if (!isOwner || readOnly || !remoteQ.data) return;
+    const granted = data.play.hpGranted ?? [];
+    const fresh = remote.filter((e) => !granted.includes(e.remoteId!));
+    const gain = fresh.reduce((n, e) => n + e.effects.reduce((m, x) => m + (x.type === "hp-bonus" && x.per === "flat" ? x.value : 0), 0), 0);
+    const live = granted.filter((g) => remote.some((e) => e.remoteId === g));
+    if (!fresh.length && live.length === granted.length) return;
+    // no stored HP = at full, and the new maximum already counts the bonus
+    update((dr) => ({ ...dr, data: { ...dr.data, play: { ...dr.data.play, hp: gain && dr.data.play.hp !== undefined ? dr.data.play.hp + gain : dr.data.play.hp, hpGranted: [...live, ...fresh.map((e) => e.remoteId!)] } } }));
+    const each = (e: ActiveEffect) => e.effects.reduce((m, x) => m + (x.type === "hp-bonus" && x.per === "flat" ? x.value : 0), 0);
+    if (gain) toast("Hit points", fresh.filter((e) => each(e) > 0).map((e) => info(`${e.name} from ${e.from}`, `+${each(e)} hit points (maximum and current)`)));
+  }, [remote]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // spell damage and healing other characters sent here (character_hp_events): the owner's open sheet claims each row
   // by deleting it (so it lands once), then rolls the save or checks the attack against this AC and applies it
@@ -637,7 +653,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
           {p.form && <FormCard d={d} p={p} setP={setP} dice={dice} />}
           <TurnCard d={d} p={p} setP={setP} dice={dice} />
           <Abilities d={d} base={base} p={p} dice={dice} />
-          <Actions d={d} base={base} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} />
+          <Actions d={d} base={base} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} content={content} edit={edit} />
         </div>
 
         {tablet && (
@@ -696,7 +712,7 @@ const Stat = ({ label, children, onClick, title, tone: t = "" }: { label: string
 
 /** Small "+d4" marker next to rolls an active effect adds dice to (Bless, Bane…). */
 function DiceMark({ p, kind }: { p: Proto; kind: RollKind }) {
-  const fx = p.effects.filter((e) => e.dice?.on.includes(kind));
+  const fx = p.effects.filter((e) => e.dice && (e.dice.on.includes(kind) || (kind === "initiative" && e.dice.on.includes("check"))));
   if (!fx.length) return null;
   return <span className="ml-1 text-[0.7rem] font-medium text-sky-600 dark:text-sky-400" title={fx.map((e) => e.name).join(", ")}>{fx.map((e) => `${e.dice!.sign > 0 ? "+" : "−"}${e.dice!.die.replace(/^1d/, "d")}`).join(" ")}</span>;
 }
@@ -757,8 +773,8 @@ function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule
         <div className="space-y-3">
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
             {fv ? <Stat label="Armor class" tone="text-emerald-700 dark:text-emerald-300" title={`${fv.name} form`}>{fv.ac}</Stat> : <Stat label="Armor class" tone={tone(d.ac.value, base.ac.value)}>{d.ac.value}</Stat>}
-            {fv ? (() => { const init = d.initiative - d.abilities.dex.mod + fv.abilities.dex.mod; return <Stat label="Initiative" onClick={() => dice.check("Initiative", init)} title={`Roll initiative (${fv.name} Dexterity)`} tone="text-emerald-700 dark:text-emerald-300">{signed(init)}<DiceMark p={p} kind="check" /></Stat>; })()
-              : <Stat label="Initiative" onClick={() => dice.check("Initiative", d.initiative)} title="Roll initiative" tone={tone(d.initiative, base.initiative)}>{signed(d.initiative)}<DiceMark p={p} kind="check" /></Stat>}
+            {fv ? (() => { const init = d.initiative - d.abilities.dex.mod + fv.abilities.dex.mod; return <Stat label="Initiative" onClick={() => dice.check("Initiative", init, "initiative")} title={`Roll initiative (${fv.name} Dexterity)`} tone="text-emerald-700 dark:text-emerald-300">{signed(init)}<DiceMark p={p} kind="initiative" /></Stat>; })()
+              : <Stat label="Initiative" onClick={() => dice.check("Initiative", d.initiative, "initiative")} title="Roll initiative" tone={tone(d.initiative, base.initiative)}>{signed(d.initiative)}<DiceMark p={p} kind="initiative" /></Stat>}
             {fv ? <Stat label="Speed" tone="text-emerald-700 dark:text-emerald-300" title={`${fv.name} form`}>{fv.speed.walk}<span className="text-sm font-normal text-subtle"> ft.</span></Stat> : <Stat label="Speed" tone={tone(d.speed.walk, base.speed.walk)}>{d.speed.walk}<span className="text-sm font-normal text-subtle"> ft.</span></Stat>}
             <Stat label="Proficiency">{signed(d.prof)}</Stat>
             <Stat label="Hit dice">{Object.entries(d.hp.hitDice).map(([k, v]) => <span key={k} className="block text-base leading-tight">{v - (p.hitDiceUsed[k] ?? 0)}/{v} {k}</span>)}</Stat>
@@ -1117,7 +1133,7 @@ function TurnCard({ d, p, setP, dice }: { d: Derived; p: Proto; setP: SetP; dice
     let init: number | undefined;
     let line: Line;
     if (dice.physical) { init = Number(initIn) || 0; line = info("Initiative", `${init}`); }
-    else { line = dice.d20("Initiative", d.initiative).line; init = line.total; }
+    else { line = dice.d20("Initiative", d.initiative, "initiative").line; init = line.total; }
     setP((x) => ({ ...x, turn: { ...NEW_TURN, active: true, round: 1, init } }));
     setInitIn("");
     dice.toast("Combat started", [line, info("Round 1", "Wait for your place in the initiative order")]);
@@ -1210,7 +1226,7 @@ function Abilities({ d, base, p, dice }: { d: Derived; base: Derived; p: Proto; 
 
 // ------------------------------------------------------------------ actions, resources, slots, rests
 
-function Actions({ d, base, data, p, setP, setPlay, dice }: { d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice }) {
+function Actions({ d, base, data, p, setP, setPlay, dice, content, edit }: { d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice; content: Content; edit: Edit }) {
   const [resting, setResting] = useState(false);
   const play = data.play;
   const resources = d.resources.filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
@@ -1222,8 +1238,15 @@ function Actions({ d, base, data, p, setP, setPlay, dice }: { d: Derived; base: 
       return r && (kind === "short" ? r.recharge !== "short-rest" : !["short-rest", "long-rest", "dawn", "dusk"].includes(r.recharge));
     })),
   }));
+  /** Items that regain charges "daily at dawn" (DMG p. 141): rolled, toast lines for each. */
+  const dawn = (): Line[] => {
+    const r = rechargeAtDawn(content, data.inventory, cryptoRng);
+    if (r.regained.length) edit.set((c) => ({ ...c, inventory: c.inventory.map((i) => { const x = r.inventory.find((y) => y.uid === i.uid); return x ? { ...i, chargesUsed: x.chargesUsed } : i; }) }));
+    return r.regained.map((g) => info(g.name, `+${g.back} charge${g.back === 1 ? "" : "s"} · ${g.left}/${g.max}`));
+  };
   const longRest = () => {
     restore("long");
+    const charged = dawn();
     setP((x) => {
       const total = Object.values(d.hp.hitDice).reduce((a, b) => a + b, 0);
       let back = Math.max(1, Math.floor(total / 2));
@@ -1231,7 +1254,7 @@ function Actions({ d, base, data, p, setP, setPlay, dice }: { d: Derived; base: 
       for (const k of Object.keys(used).sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)))) { const r = Math.min(back, used[k]!); used[k]! -= r; back -= r; }
       return { ...x, hp: d.hp.max, temp: 0, hitDiceUsed: used, death: { ok: 0, fail: 0 }, exhaustion: Math.max(0, x.exhaustion - 1) };
     });
-    dice.toast("Long rest", [info("Long rest", `Back to ${d.hp.max} HP; spell slots and uses restored; half your hit dice back${p.exhaustion ? "; exhaustion −1" : ""}`)]);
+    dice.toast("Long rest", [info("Long rest", `Back to ${d.hp.max} HP; spell slots and uses restored; half your hit dice back${p.exhaustion ? "; exhaustion −1" : ""}`), ...(charged.length ? [info("Dawn", "Items regain their charges (a rest that ends at dawn)"), ...charged] : [])]);
   };
   const attack = (a: Derived["attacks"][number]) => {
     const hit = dice.d20("To hit", a.bonus, "attack");
@@ -1251,7 +1274,7 @@ function Actions({ d, base, data, p, setP, setPlay, dice }: { d: Derived; base: 
 
   return (
     <Card title="Actions" collapseKey="play-actions"
-      actions={<div className="flex gap-2"><Button variant="secondary" onClick={() => setResting(true)}>Short rest</Button><Button variant="secondary" onClick={longRest}>Long rest</Button></div>}>
+      actions={<div className="flex gap-2"><Button variant="secondary" onClick={() => setResting(true)}>Short rest</Button><Button variant="secondary" onClick={longRest}>Long rest</Button><Button variant="ghost" title="Items that regain charges daily at dawn" onClick={() => { const l = dawn(); dice.toast("Dawn", l.length ? l : [info("Dawn", "No item has charges to regain")]); }}>Dawn</Button></div>}>
       {resting && <ShortRest d={d} p={p} setP={setP} done={() => { restore("short"); setResting(false); dice.toast("Short rest", [info("Short rest", "Short-rest uses and Pact Magic slots restored")]); }} cancel={() => setResting(false)} dice={dice} />}
       <div className="space-y-4 text-sm">
         {p.form && <FormActions d={d} p={p} dice={dice} />}

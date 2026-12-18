@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS, type CampaignSettings } from "./settings.ts";
 import { POINT_BUY_COST } from "./rules.ts";
 import { POINT_BUY_SPREADS, generateCharacter, mulberry32 } from "./generator.ts";
 import { hasContent, loadRows } from "./load-test-content.ts";
-import { rollOnTable } from "./life.ts";
+import { lifeGold, rollOnTable } from "./life.ts";
 import { rollName } from "./names.ts";
 import type { RollTable } from "@dnd/schema";
 
@@ -76,6 +76,21 @@ describe.skipIf(!hasContent)("XGE life story", () => {
       if (i % 2) expect(g.data.details.backstory).toMatch(/Acolyte \(background\)/);
       if (i % 3) expect(g.data.details.backstory).toMatch(/Fighter \(class\)/);
     }
+  });
+
+  it("gold from life events lands in the starting coins", () => {
+    let seen = 0;
+    for (let i = 0; i < 300 && seen < 5; i++) {
+      const plain = generateCharacter(content, mulberry32(1000 + i), { race: "human", class: "fighter", background: "acolyte" });
+      const g = generateCharacter(content, mulberry32(1000 + i), { race: "human", class: "fighter", background: "acolyte", lifeTables: tables });
+      const gp = lifeGold(g.life!);
+      if (!gp) continue;
+      seen++;
+      expect(g.data.coins.gp).toBe(plain.data.coins.gp + gp);
+      expect(g.log.join("\n")).toContain(`Life events: +${gp} gp`);
+      expect(g.data.details.backstory).toMatch(new RegExp(`rolled ${gp} gp|rolled \\d+ gp`));
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 
   it("variant backgrounds use their parent's table", () => {

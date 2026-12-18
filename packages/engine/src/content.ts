@@ -32,6 +32,36 @@ export function magicItemView(content: Content, inv: { magic?: string; variant?:
   };
 }
 
+/** Charges an item regains from its recharge text: "1d6 + 1 daily at dawn" rolled; "all" = Infinity; undefined = no roll printed. */
+export function rollRecharge(text: string, rng: () => number = Math.random): number | undefined {
+  const m = /(\d+)d(\d+)(?:\s*\+\s*(\d+))?/.exec(text);
+  if (!m) return /\bdaily at dawn\b/.test(text) && /\ball\b/i.test(text) ? Infinity : /^\d+ daily at dawn/.test(text) ? Number(/^\d+/.exec(text)![0]) : undefined;
+  let n = Number(m[3] ?? 0);
+  for (let i = 0; i < Number(m[1]); i++) n += 1 + Math.floor(rng() * Number(m[2]));
+  return n;
+}
+
+/**
+ * A new dawn (DMG p. 141: most charged items regain charges daily at dawn): every inventory item whose recharge
+ * text says "at dawn" regains its rolled charges. Returns the new inventory and what each item got back.
+ */
+export function rechargeAtDawn<T extends { uid: string; magic?: string; variant?: string; item?: string; chargesUsed?: number }>(
+  content: Content, inventory: T[], rng: () => number = Math.random,
+): { inventory: T[]; regained: { uid: string; name: string; back: number; left: number; max: number }[] } {
+  const regained: { uid: string; name: string; back: number; left: number; max: number }[] = [];
+  const next = inventory.map((i) => {
+    const mv = magicItemView(content, i);
+    const ch = mv?.item.charges;
+    if (!mv || !ch || !i.chargesUsed || !/\bdawn\b/i.test(ch.recharge)) return i;
+    const n = rollRecharge(ch.recharge, rng);
+    if (n === undefined) return i;
+    const back = Math.min(i.chargesUsed, n), max = Number(ch.max);
+    regained.push({ uid: i.uid, name: mv.name, back, left: max - (i.chargesUsed - back), max });
+    return { ...i, chargesUsed: i.chargesUsed - back };
+  });
+  return { inventory: next, regained };
+}
+
 /** Weight of one inventory entry (all of its quantity), in lb.: printed magic item weight, else the base item's. */
 export function entryWeight(content: Content, inv: { item?: string; magic?: string; qty: number }): number {
   const mi = inv.magic ? content.magicItems.get(inv.magic) : undefined;

@@ -70,6 +70,8 @@ export type PlayState = {
   cast?: CastRecord[];
   /** Wild Shape in progress. */
   form?: WildShapeState;
+  /** character_effects rows whose hit point bonus already raised current HP (Aid from a party member: once, not on every load). */
+  hpGranted?: string[];
 };
 
 export type TurnState = { active: boolean; round: number; init?: number; moved: number; dash: number; difficult: boolean; action: boolean; bonus: boolean; reaction: boolean };
@@ -85,7 +87,7 @@ export type ActiveEffect = {
   /** Who applied it: "you" or a character's name. */
   from: string;
   effects: Effect[];
-  dice?: { die: string; sign: 1 | -1; on: ("attack" | "save" | "check")[]; once?: boolean };
+  dice?: { die: string; sign: 1 | -1; on: ("attack" | "save" | "check" | "initiative")[]; once?: boolean };
   concentration?: boolean;
   note?: string;
   /** Set on effects another character put on this one (row id in character_effects); not stored in CharacterData. */

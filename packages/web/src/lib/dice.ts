@@ -5,6 +5,8 @@ export function rollDie(sides: number): number {
   do crypto.getRandomValues(buf); while (buf[0]! >= limit);
   return (buf[0]! % sides) + 1;
 }
+/** A uniform number in [0, 1) from the crypto RNG, for engine functions that take an rng. */
+export const cryptoRng = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 0x100000000;
 export const rollDice = (n: number, sides: number) => Array.from({ length: n }, () => rollDie(sides));
 /** "5d4" → sum */
 export function rollExpr(expr: string): number {

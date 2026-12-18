@@ -7,6 +7,7 @@ import type { Json } from "../lib/database.types";
 import { useMyCampaigns } from "../lib/auth";
 import { useCampaignContent, useTables } from "../lib/content";
 import { Summary } from "../components/Summary";
+import { cryptoRng } from "../lib/dice";
 import { Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
 
 function LifeItem({ fact }: { fact: LifeFact }) {
@@ -19,7 +20,6 @@ function LifeItem({ fact }: { fact: LifeFact }) {
 }
 
 /** Uniform [0, 1) from the browser's crypto RNG. */
-const cryptoRng = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 0x100000000;
 
 const METHOD_NAMES: Record<AbilityMethod, string> = { "point-buy": "Point buy", "standard-array": "Standard array", rolled: "Roll 4d6 (drop lowest)", manual: "Enter scores" };
 const ANY = "";

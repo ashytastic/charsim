@@ -4,7 +4,9 @@ import type { Content } from "./content.ts";
 import { rollDice, type Rng } from "./encounters.ts";
 
 /** XGE "This Is Your Life" (pp. 61-73): one rolled fact, with what its row sent us on to. */
-export type LifeFact = { label: string; text: string; more?: LifeFact[] };
+/** gp = starting gold the row granted (XGE: "Start the game with an extra 2d6 gp"), already rolled. */
+export type LifeFact = { label: string; text: string; more?: LifeFact[]; gp?: number };
+type Saves = Partial<Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>>;
 export type LifeStory = { sections: { title: string; facts: LifeFact[] }[] };
 
 type Row = RollTable["rows"][number];
@@ -17,12 +19,19 @@ export function rollOnTable(t: RollTable, rng: Rng, modifier = 0): { roll: numbe
 }
 
 /** XGE p. 70-72: row texts that say "Roll on the X table" are followed (two levels deep). */
-function fact(tables: Map<string, RollTable>, id: string, rng: Rng, modifier = 0, depth = 0): LifeFact | undefined {
+function fact(tables: Map<string, RollTable>, id: string, rng: Rng, modifier = 0, depth = 0, saves: Saves = {}): LifeFact | undefined {
   const t = tables.get(`life/${id}`);
   if (!t) return undefined;
   const { row } = rollOnTable(t, rng, modifier);
-  const more = depth < 2 ? (row.next ?? []).map((n) => fact(tables, n.replace(/^life\//, ""), rng, 0, depth + 1)).filter((f): f is LifeFact => !!f) : [];
-  return { label: t.name, text: row.cells.join(" — "), ...(more.length ? { more } : {}) };
+  const more = depth < 2 ? (row.next ?? []).map((n) => fact(tables, n.replace(/^life\//, ""), rng, 0, depth + 1, saves)).filter((f): f is LifeFact => !!f) : [];
+  let text = row.cells.join(" — "), gp: number | undefined;
+  if (row.gold) {
+    // a devil's gold comes only with a failed save (XGE p. 72)
+    const save = row.gold.save && rollDice("d20", rng) + (saves[row.gold.save.ability] ?? 0);
+    if (row.gold.save && save! >= row.gold.save.dc) text += ` (save ${save}: made it, no gold)`;
+    else { gp = rollDice(row.gold.dice, rng); text += ` (${row.gold.save ? `save ${save}: failed; ` : ""}rolled ${gp} gp)`; }
+  }
+  return { label: t.name, text, ...(more.length ? { more } : {}), ...(gp ? { gp } : {}) };
 }
 
 /** Background variants use their parent's table (Spy → Criminal, Knight → Noble…). */
@@ -39,9 +48,9 @@ function backgroundTable(content: Content, id: string | undefined, tables: Map<s
  * Roll a character's life story with the XGE tables, in the book's order: origins, personal
  * decisions, life events. `tables` = the "life" category rows of the tables collection.
  */
-export function rollLifeStory(allTables: RollTable[], ch: CharacterData, content: Content, rng: Rng, chaMod = 0): LifeStory {
+export function rollLifeStory(allTables: RollTable[], ch: CharacterData, content: Content, rng: Rng, chaMod = 0, saves: Saves = {}): LifeStory {
   const tables = new Map(allTables.filter((t) => t.category === "life").map((t) => [t.id, t]));
-  const f = (id: string, mod = 0) => fact(tables, id, rng, mod);
+  const f = (id: string, mod = 0) => fact(tables, id, rng, mod, 0, saves);
   const raceId = ch.race.id ?? "";
   const origins: LifeFact[] = [];
 
@@ -132,4 +141,10 @@ export function lifeStoryText(story: LifeStory): string {
     lines.push("");
   }
   return lines.join("\n").trim() + "\n\n(Rolled on the \"This Is Your Life\" tables, Xanathar's Guide to Everything pp. 61-73.)";
+}
+
+/** Starting gold the life events granted, in gp. */
+export function lifeGold(story: LifeStory): number {
+  const sum = (fs: LifeFact[]): number => fs.reduce((n, x) => n + (x.gp ?? 0) + sum(x.more ?? []), 0);
+  return story.sections.reduce((n, sec) => n + sum(sec.facts), 0);
 }

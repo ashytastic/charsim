@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
 import {
-  ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, carriedWeight, entryWeight, magicItemView, newUid, profName, signed, titleCase,
+  ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, carriedWeight, entryWeight, magicItemView, newUid, profName, rollRecharge, signed, titleCase,
   type CharacterData, type Content, type CustomAttack, type Derived, type InventoryItem,
 } from "@dnd/engine";
-import { rollDie } from "../lib/dice";
+import { cryptoRng } from "../lib/dice";
 import { AddItemDialog } from "./AddItem";
 import { Badge, Button, Card, Disclosure, Prose, Select, Source } from "./ui";
 
@@ -323,15 +323,6 @@ function matchesItem(i: CharacterData["inventory"][number], query: string, conte
   return q.split(/\s+/).every((w) => hay.includes(w));
 }
 
-/** "1d6 + 1 daily at dawn" → regained charges; undefined when the recharge isn't a dice roll. */
-function rollRecharge(text: string): number | undefined {
-  const m = /(\d+)d(\d+)(?:\s*\+\s*(\d+))?/.exec(text);
-  if (!m) return /\bdaily at dawn\b/.test(text) && /\ball\b/i.test(text) ? Infinity : undefined;
-  let n = Number(m[3] ?? 0);
-  for (let i = 0; i < Number(m[1]); i++) n += rollDie(Number(m[2]));
-  return n;
-}
-
 export function Backpack({ data, content, edit }: { data: CharacterData; content: Content; edit?: SheetEdit }) {
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
@@ -425,9 +416,9 @@ export function Backpack({ data, content, edit }: { data: CharacterData; content
                     {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`Use a charge of ${label}`} disabled={(i.chargesUsed ?? 0) >= Number(charges.max)} onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, chargesUsed: (x.chargesUsed ?? 0) + 1 } : x)))}>−</Button>}
                     <span className="w-10 text-center tabular-nums">{Number(charges.max) - (i.chargesUsed ?? 0)}/{Number(charges.max)}</span>
                     {edit && <Button variant="secondary" className="px-2 py-0" aria-label={`Regain a charge of ${label}`} disabled={!i.chargesUsed} onClick={() => setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, chargesUsed: Math.max(0, (x.chargesUsed ?? 0) - 1) } : x)))}>+</Button>}
-                    {edit && rollRecharge(charges.recharge) !== undefined && (
+                    {edit && rollRecharge(charges.recharge, cryptoRng) !== undefined && (
                       <Button variant="ghost" className="px-2 py-0.5 text-xs" title={`Recharge: ${charges.recharge}`} disabled={!i.chargesUsed} onClick={() => {
-                        const n = rollRecharge(charges.recharge)!;
+                        const n = rollRecharge(charges.recharge, cryptoRng)!;
                         const used = i.chargesUsed ?? 0, back = Math.min(used, n);
                         setInv((inv) => inv.map((x) => (x.uid === i.uid ? { ...x, chargesUsed: used - back } : x)));
                         setNote({ uid: i.uid, text: `${Number.isFinite(n) ? `Rolled ${n}: ` : ""}regained ${back}` });

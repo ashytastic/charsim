@@ -9,7 +9,7 @@ import { rollDice, type Rng } from "./encounters.ts";
 import { spellOptions } from "./spells.ts";
 import type { RollTable } from "@dnd/schema";
 import { rollName } from "./names.ts";
-import { lifeStoryText, rollLifeStory, type LifeStory } from "./life.ts";
+import { lifeGold, lifeStoryText, rollLifeStory, type LifeStory } from "./life.ts";
 
 
 /** Seeded RNG for tests and repeatable rolls. */
@@ -252,8 +252,12 @@ export function generateCharacter(content: Content, rng: Rng = Math.random, opts
   if (rolled) equipped.details.gender = rolled.gender;
   let life: LifeStory | undefined;
   if (opts.lifeTables?.some((t) => t.category === "life")) {
-    life = rollLifeStory(opts.lifeTables, equipped, content, rng, derive(equipped, content).abilities.cha.mod);
+    const ab = derive(equipped, content).abilities;
+    life = rollLifeStory(opts.lifeTables, equipped, content, rng, ab.cha.mod, Object.fromEntries(Object.entries(ab).map(([k, v]) => [k, v.save])));
     equipped.details.backstory = lifeStoryText(life);
+    // XGE life events can add to the starting funds ("Start the game with an extra 2d6 gp")
+    const gp = lifeGold(life);
+    if (gp) { equipped.coins = { ...equipped.coins, gp: equipped.coins.gp + gp }; log.push(`Life events: +${gp} gp`); }
   }
   return { data: equipped, log, life, name: rolled?.name };
 }

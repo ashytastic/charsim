@@ -265,7 +265,8 @@ export const SpellEffect = z.object({
   dice: z.object({
     die: z.string().regex(/^\d+d\d+$/),
     sign: z.union([z.literal(1), z.literal(-1)]),
-    on: z.array(z.enum(["attack", "save", "check"])).min(1),
+    /** "initiative" only for initiative rolls (Gift of Alacrity); "check" also covers initiative (a Dexterity check). */
+    on: z.array(z.enum(["attack", "save", "check", "initiative"])).min(1),
     /** Used up by the first roll it applies to (Guidance, Resistance). */
     once: z.boolean().optional(),
   }).optional(),
@@ -525,6 +526,8 @@ const rowFields = {
   magicItems: z.array(z.object({ qty: Quantity, table: Id })).optional(),
   /** Tables the row says to roll on next ("Roll on the Tragedies table"), XGE life tables. */
   next: z.array(Id).optional(),
+  /** XGE life tables: gp added to starting funds ("an extra 2d6 gp"); with a save, only when that save fails. */
+  gold: z.object({ dice: z.string().regex(/^\d+d\d+( \+ \d+)?$/), save: z.object({ ability: Ability, dc: z.number().int().positive() }).optional() }).optional(),
 };
 const LeafRow = z.object(rowFields);
 const TableRow = z.object({ ...rowFields, sub: z.object({ die: z.string(), rows: z.array(LeafRow).min(1) }).optional() });
