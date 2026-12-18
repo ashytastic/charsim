@@ -544,7 +544,8 @@ export type RollTable = z.infer<typeof RollTable>;
 
 // ---------------------------------------------------------------- Character names (PHB race "Names" sections)
 
-export const NameKind = z.enum(["male", "female", "family", "child", "nickname", "virtue"]);
+/** any = given names for either gender (kenku, lizardfolk, tortle); epithet = a title after the name (orc "Skull Cleaver"). */
+export const NameKind = z.enum(["male", "female", "any", "family", "child", "nickname", "virtue", "epithet"]);
 export const NameList = Base.extend({
   /** Race id the names belong to ("dwarf", "human"). */
   race: Id,
@@ -555,5 +556,9 @@ export const NameList = Base.extend({
   familyFirst: z.boolean().optional(),
   /** Races whose names this race also uses ("Half-elves use either human or elven naming conventions"). */
   alsoUse: z.array(Id).optional(),
+  /** Only for this subrace (githyanki or githzerai names). */
+  subrace: Id.optional(),
+  /** The nickname is always part of the full name, unquoted (goliath: birth name, nickname, clan name). */
+  alwaysNickname: z.boolean().optional(),
 });
 export type NameList = z.infer<typeof NameList>;

@@ -84,7 +84,7 @@ describe.skipIf(!hasContent)("XGE life story", () => {
   });
 });
 
-describe.skipIf(!hasContent)("names (PHB race name sections)", () => {
+describe.skipIf(!hasContent)("names (race name sections of every book)", () => {
   const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
   const lists = hasContent ? content.names : [];
   const all = (race: string) => lists.filter((n) => n.race === race).flatMap((n) => n.lists.flatMap((l) => l.names));
@@ -116,7 +116,32 @@ describe.skipIf(!hasContent)("names (PHB race name sections)", () => {
     const rng = mulberry32(11);
     const humanOrElf = [...all("human"), ...all("elf")];
     for (let i = 0; i < 30; i++) for (const part of rollName(lists, "half-elf", rng)!.name.split(" ")) expect(humanOrElf).toContain(part);
-    expect(rollName(lists, "warforged", rng)).toBeUndefined();
+    expect(rollName(lists, "custom-lineage", rng)).toBeUndefined();
+  });
+
+  it("every race but the custom lineage has names, and none comes out empty", () => {
+    const rng = mulberry32(21);
+    for (const race of content.races.values()) {
+      if (race.id === "custom-lineage") continue;
+      const subs = [...content.subraces.values()].filter((x) => x.race === race.id).map((x) => x.id);
+      for (const sub of subs.length ? subs : [undefined]) for (let i = 0; i < 10; i++) {
+        const r = rollName(lists, race.id, rng, undefined, sub);
+        expect(r, `${race.id} ${sub ?? ""}`).toBeDefined();
+        expect(r!.name, race.id).not.toMatch(/undefined|^\s|\s$|\s\s/);
+      }
+    }
+  });
+
+  it("gith names follow the subrace; goliaths always carry a nickname; orcs sometimes an epithet", () => {
+    const rng = mulberry32(3);
+    const yanki = lists.filter((n) => n.id === "names/githyanki").flatMap((n) => n.lists.flatMap((l) => l.names));
+    for (let i = 0; i < 20; i++) expect(yanki).toContain(rollName(lists, "gith", rng, undefined, "gith/githyanki")!.name);
+    const nick = lists.find((n) => n.id === "names/goliath")!.lists.find((l) => l.kind === "nickname")!.names;
+    for (let i = 0; i < 20; i++) { const g = rollName(lists, "goliath", rng)!.name; expect(nick.some((x) => g.includes(` ${x} `)), g).toBe(true); }
+    const orcs = Array.from({ length: 40 }, () => rollName(lists, "orc", rng)!.name);
+    expect(orcs.some((n) => n.includes(" "))).toBe(true);
+    expect(orcs.some((n) => !n.includes(" "))).toBe(true);
+    expect(orcs.join("|")).not.toMatch(/ The /);
   });
 
   it("the generator names PHB races and sets gender", () => {

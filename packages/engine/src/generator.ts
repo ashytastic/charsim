@@ -248,7 +248,7 @@ export function generateCharacter(content: Content, rng: Rng = Math.random, opts
   const p = rollPersonality(rng, bg, opts.allowEvil);
   equipped.details = { ...equipped.details, ...p };
   log.push(`Alignment: ${p.alignment}`);
-  const rolled = rollName(content.names, race.id, rng);
+  const rolled = rollName(content.names, race.id, rng, undefined, equipped.race.subrace);
   if (rolled) equipped.details.gender = rolled.gender;
   let life: LifeStory | undefined;
   if (opts.lifeTables?.some((t) => t.category === "life")) {

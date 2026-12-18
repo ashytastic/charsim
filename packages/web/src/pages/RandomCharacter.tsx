@@ -135,7 +135,7 @@ export default function RandomCharacter() {
               {content.names.some((n) => n.race === result.data.race.id) && (
                 <Button variant="secondary" onClick={() => {
                   const g = result.data.details.gender === "Female" ? "Female" : result.data.details.gender === "Male" ? "Male" : undefined;
-                  setName(rollName(content.names, result.data.race.id, cryptoRng, g)?.name ?? name);
+                  setName(rollName(content.names, result.data.race.id, cryptoRng, g, result.data.race.subrace)?.name ?? name);
                 }}>New name</Button>
               )}
               <Button onClick={() => save.mutate()} disabled={save.isPending}>Keep this character</Button>
