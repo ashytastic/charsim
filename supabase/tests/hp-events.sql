@@ -7,6 +7,7 @@ declare
   p uuid := gen_random_uuid();  -- player 1 (cleric)
   q uuid := gen_random_uuid();  -- player 2 (fighter)
   x uuid := gen_random_uuid();  -- member of another campaign
+  a uuid := (select id from public.profiles where is_admin);  -- the admin (only one exists), a player in the campaign
   c1 uuid; c2 uuid; cleric uuid; fighter uuid; other uuid; e1 uuid; e2 uuid; n int;
   passed int := 0;
 begin
@@ -14,7 +15,7 @@ begin
     (d, 'hp-dm@example.test'), (p, 'hp-p@example.test'), (q, 'hp-q@example.test'), (x, 'hp-x@example.test');
   insert into public.campaigns (name) values ('HP campaign') returning id into c1;
   insert into public.campaigns (name) values ('HP other') returning id into c2;
-  insert into public.campaign_members (campaign_id, user_id, role) values (c1, d, 'dm'), (c1, p, 'player'), (c1, q, 'player'), (c2, x, 'player');
+  insert into public.campaign_members (campaign_id, user_id, role) values (c1, d, 'dm'), (c1, p, 'player'), (c1, q, 'player'), (c2, x, 'player'), (c1, a, 'player');
   insert into public.characters (campaign_id, owner_id, name, data) values (c1, p, 'Cleric', '{"complete":true}') returning id into cleric;
   insert into public.characters (campaign_id, owner_id, name, data) values (c1, q, 'Fighter', '{"complete":true}') returning id into fighter;
   insert into public.characters (campaign_id, owner_id, name, data) values (c2, x, 'Stranger', '{"complete":true}') returning id into other;
@@ -73,6 +74,17 @@ begin
   delete from public.character_hp_events where id = e1;
   get diagnostics n = row_count;
   assert n = 0, 'applied twice'; passed := passed + 1;
+  reset role;
+
+  -- an admin playing someone else's sheet (the cleric) heals with it
+  perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  insert into public.character_hp_events (character_id, campaign_id, from_character_id, from_name, event)
+    values (fighter, c1, cleric, 'Cleric', '{"kind":"healing","spell":"Cure Wounds","parts":[{"amount":5}]}');
+  passed := passed + 1;
+  insert into public.character_effects (character_id, campaign_id, from_character_id, from_name, effect)
+    values (fighter, c1, cleric, 'Cleric', '{"name":"Bless"}');
+  passed := passed + 1;
   reset role;
 
   raise exception 'HP EVENT TESTS PASSED: % checks', passed;
