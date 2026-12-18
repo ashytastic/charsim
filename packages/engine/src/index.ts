@@ -8,3 +8,5 @@ export * from "./spells.ts";
 export * from "./forms.ts";
 export * from "./encounters.ts";
 export * from "./merge.ts";
+export * from "./generator.ts";
+export * from "./life.ts";

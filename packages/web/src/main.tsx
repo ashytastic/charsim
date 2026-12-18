@@ -14,6 +14,7 @@ import Campaign from "./pages/Campaign";
 import CampaignSettings from "./pages/CampaignSettings";
 import Homebrew from "./pages/Homebrew";
 import Encounters from "./pages/Encounters";
+import RandomCharacter from "./pages/RandomCharacter";
 import CharacterView from "./pages/CharacterView";
 import LevelUp from "./pages/LevelUp";
 import PlaySheet from "./pages/PlaySheet";
@@ -35,6 +36,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="campaign/:id/settings" element={<CampaignSettings />} />
               <Route path="campaign/:id/homebrew" element={<Homebrew />} />
               <Route path="campaign/:id/encounters" element={<Encounters />} />
+              <Route path="campaign/:id/random" element={<RandomCharacter />} />
               <Route path="character/:id" element={<CharacterView />} />
               <Route path="character/:id/build" element={<Builder />} />
               <Route path="character/:id/level-up" element={<LevelUp />} />

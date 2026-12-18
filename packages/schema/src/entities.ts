@@ -492,11 +492,13 @@ const rowFields = {
   art: z.object({ qty: Quantity, value: z.number().int().positive() }).optional(),
   /** "Roll 1d6 times on Magic Item Table B". */
   magicItems: z.array(z.object({ qty: Quantity, table: Id })).optional(),
+  /** Tables the row says to roll on next ("Roll on the Tragedies table"), XGE life tables. */
+  next: z.array(Id).optional(),
 };
 const LeafRow = z.object(rowFields);
 const TableRow = z.object({ ...rowFields, sub: z.object({ die: z.string(), rows: z.array(LeafRow).min(1) }).optional() });
 export const RollTable = Base.extend({
-  category: z.enum(["magic-items", "treasure-individual", "treasure-hoard", "gems", "art-objects", "artifact-properties", "encounter"]),
+  category: z.enum(["magic-items", "treasure-individual", "treasure-hoard", "gems", "art-objects", "artifact-properties", "encounter", "life"]),
   /** "d100", "d12"; absent on reference tables. */
   die: z.string().optional(),
   /** Column headers after the roll column. */

@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { Content } from "./content.ts";
+import { derive } from "./derive.ts";
+import { DEFAULT_SETTINGS, type CampaignSettings } from "./settings.ts";
+import { POINT_BUY_COST } from "./rules.ts";
+import { POINT_BUY_SPREADS, generateCharacter, mulberry32 } from "./generator.ts";
+import { hasContent, loadRows } from "./load-test-content.ts";
+import { rollOnTable } from "./life.ts";
+import type { RollTable } from "@dnd/schema";
+
+it("point-buy spreads cost exactly 27 points", () => {
+  for (const s of POINT_BUY_SPREADS) expect(s.reduce((a, v) => a + POINT_BUY_COST[v]!, 0)).toBe(27);
+});
+
+describe.skipIf(!hasContent)("random character generator", () => {
+  const rows = hasContent ? loadRows() : [];
+  const variants: [string, Partial<CampaignSettings>][] = [
+    ["defaults", {}],
+    ["everything on", { optionalClassFeatures: true, customOrigin: true, hpMethod: "roll", startingEquipment: "gold" }],
+    ["PHB only, no feats, array", { books: ["PHB"], feats: false, abilityMethods: ["standard-array"], variantHuman: false }],
+    ["rolled only", { abilityMethods: ["rolled"] }],
+  ];
+  it.each(variants)("every character is complete (%s)", (_name, extra) => {
+    const content = new Content(rows, { ...DEFAULT_SETTINGS, ...extra });
+    const rng = mulberry32(12345);
+    for (let i = 0; i < 120; i++) {
+      const level = 1 + (i % 20);
+      const g = generateCharacter(content, rng, { level });
+      const d = derive(g.data, content);
+      expect(d.issues, `${g.log.join(" · ")}`).toEqual([]);
+      expect(d.level).toBe(level);
+      expect(g.data.equipment.applied).toBe(true);
+      expect(g.data.details.alignment).toBeTruthy();
+      expect(g.data.details.bonds).toBeTruthy();
+    }
+  });
+
+  it("puts the best score in the class's main ability and keeps fixed picks", () => {
+    const content = new Content(rows, DEFAULT_SETTINGS);
+    const rng = mulberry32(7);
+    for (let i = 0; i < 20; i++) {
+      const g = generateCharacter(content, rng, { class: "wizard", race: "dwarf", background: "sage", method: "standard-array", level: 3 });
+      expect(g.data.abilities.base.int).toBe(15);
+      expect(g.data.race.id).toBe("dwarf");
+      expect(g.data.background).toBe("sage");
+      expect(g.data.subclasses.wizard).toBeTruthy();
+      expect(derive(g.data, content).issues).toEqual([]);
+    }
+  });
+
+  it("skips evil ideals unless asked", () => {
+    const content = new Content(rows, DEFAULT_SETTINGS);
+    const rng = mulberry32(99);
+    for (let i = 0; i < 200; i++) expect(generateCharacter(content, rng).data.details.alignment).not.toMatch(/evil/i);
+  });
+});
+
+describe.skipIf(!hasContent)("XGE life story", () => {
+  const rows = hasContent ? loadRows() : [];
+  const tables = rows.filter((r) => r.collection === "tables").map((r) => r.data as RollTable).filter((t) => t.category === "life");
+  const content = hasContent ? new Content(rows, DEFAULT_SETTINGS) : (null as never);
+
+  it("open-ended rows catch modified rolls (Childhood Home with Wretched −40, XGE p. 64)", () => {
+    const home = tables.find((t) => t.id === "life/childhood-home")!;
+    expect(rollOnTable(home, () => 0, -40).row.cells[0]).toBe("On the streets");
+    expect(rollOnTable(home, () => 0.999, 40).row.cells[0]).toBe("Palace or castle");
+  });
+
+  it("rolls origins, decisions and events into the backstory", () => {
+    const rng = mulberry32(3);
+    for (let i = 0; i < 100; i++) {
+      const g = generateCharacter(content, rng, { lifeTables: tables, background: i % 2 ? "acolyte" : undefined, class: i % 3 ? "fighter" : undefined });
+      expect(g.life!.sections.map((s) => s.title)).toContain("Origins");
+      expect(g.life!.sections.find((s) => s.title === "Life events")!.facts.length).toBeGreaterThanOrEqual(2);
+      if (i % 2) expect(g.data.details.backstory).toMatch(/Acolyte \(background\)/);
+      if (i % 3) expect(g.data.details.backstory).toMatch(/Fighter \(class\)/);
+    }
+  });
+
+  it("variant backgrounds use their parent's table", () => {
+    const g = generateCharacter(content, mulberry32(1), { lifeTables: tables, background: "criminal/spy" });
+    expect(g.data.details.backstory).toMatch(/Criminal \(background\)/);
+  });
+});

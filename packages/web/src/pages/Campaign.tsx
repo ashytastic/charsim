@@ -65,7 +65,7 @@ export default function Campaign() {
         )}
       </div>
 
-      <Card title="Your characters" actions={<Button onClick={() => create.mutate()} disabled={create.isPending}>New character</Button>}>
+      <Card title="Your characters" actions={<span className="flex gap-2"><Button variant="secondary" onClick={() => navigate(`/campaign/${id}/random`)}>Random character</Button><Button onClick={() => create.mutate()} disabled={create.isPending}>New character</Button></span>}>
         {characters.isLoading ? <Spinner /> : myChars.length === 0 ? <p className="text-sm text-muted">You don't have a character here yet.</p> : (
           <ul className="divide-y divide-line">
             {myChars.map((c) => {
