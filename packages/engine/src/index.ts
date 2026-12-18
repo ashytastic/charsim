@@ -10,3 +10,4 @@ export * from "./encounters.ts";
 export * from "./merge.ts";
 export * from "./generator.ts";
 export * from "./life.ts";
+export * from "./names.ts";

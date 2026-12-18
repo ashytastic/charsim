@@ -6,6 +6,7 @@ import { POINT_BUY_COST } from "./rules.ts";
 import { POINT_BUY_SPREADS, generateCharacter, mulberry32 } from "./generator.ts";
 import { hasContent, loadRows } from "./load-test-content.ts";
 import { rollOnTable } from "./life.ts";
+import { rollName } from "./names.ts";
 import type { RollTable } from "@dnd/schema";
 
 it("point-buy spreads cost exactly 27 points", () => {
@@ -80,5 +81,47 @@ describe.skipIf(!hasContent)("XGE life story", () => {
   it("variant backgrounds use their parent's table", () => {
     const g = generateCharacter(content, mulberry32(1), { lifeTables: tables, background: "criminal/spy" });
     expect(g.data.details.backstory).toMatch(/Criminal \(background\)/);
+  });
+});
+
+describe.skipIf(!hasContent)("names (PHB race name sections)", () => {
+  const content = hasContent ? new Content(loadRows(), DEFAULT_SETTINGS) : (null as never);
+  const lists = hasContent ? content.names : [];
+  const all = (race: string) => lists.filter((n) => n.race === race).flatMap((n) => n.lists.flatMap((l) => l.names));
+
+  it("dwarves get a given name and a clan name", () => {
+    const rng = mulberry32(5);
+    for (let i = 0; i < 50; i++) {
+      const r = rollName(lists, "dwarf", rng)!;
+      const [given, clan] = r.name.split(" ");
+      expect(all("dwarf")).toContain(given);
+      expect(lists.find((n) => n.id === "names/dwarf")!.lists.find((l) => l.kind === "family")!.names).toContain(clan);
+      expect(all("dwarf").filter((n) => n === given).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("dragonborn put the clan name first (PHB p. 33)", () => {
+    const clans = lists.find((n) => n.id === "names/dragonborn")!.lists.find((l) => l.kind === "family")!.names;
+    const r = rollName(lists, "dragonborn", mulberry32(2))!;
+    expect(clans).toContain(r.name.split(" ")[0]);
+  });
+
+  it("gender follows the list the given name came from", () => {
+    const female = lists.find((n) => n.id === "names/halfling")!.lists.find((l) => l.kind === "female")!.names;
+    const r = rollName(lists, "halfling", mulberry32(9), "Female")!;
+    expect(female).toContain(r.name.split(" ")[0]);
+  });
+
+  it("half-elves borrow elf or human names; races without lists get none", () => {
+    const rng = mulberry32(11);
+    const humanOrElf = [...all("human"), ...all("elf")];
+    for (let i = 0; i < 30; i++) for (const part of rollName(lists, "half-elf", rng)!.name.split(" ")) expect(humanOrElf).toContain(part);
+    expect(rollName(lists, "warforged", rng)).toBeUndefined();
+  });
+
+  it("the generator names PHB races and sets gender", () => {
+    const g = generateCharacter(content, mulberry32(4), { race: "gnome" });
+    expect(g.name).toBeTruthy();
+    expect(g.data.details.gender).toMatch(/Male|Female/);
   });
 });

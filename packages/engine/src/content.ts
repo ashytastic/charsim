@@ -1,5 +1,5 @@
 import type {
-  Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, OptionalFeature, Race, Spell, SpellEffect, Subclass, Subrace,
+  Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, NameList, OptionalFeature, Race, Spell, SpellEffect, Subclass, Subrace,
 } from "@dnd/schema";
 import { bookAllowed, type CampaignSettings } from "./settings.ts";
 
@@ -11,7 +11,7 @@ type SpellListAddition = { id: string; list: string; spells: string[]; optional?
 /** Collections the builder needs (monsters, magic items and tables are loaded separately later). */
 export const BUILDER_COLLECTIONS = [
   "races", "subraces", "classes", "subclasses", "class-feature-additions", "optional-features",
-  "backgrounds", "feats", "spells", "spell-list-additions", "items", "spell-effects", "magic-items",
+  "backgrounds", "feats", "spells", "spell-list-additions", "items", "spell-effects", "magic-items", "names",
 ] as const;
 
 /**
@@ -109,6 +109,8 @@ export class Content {
   readonly spellEffects = new Map<string, SpellEffect>();
   /** Magic items from the allowed books plus the campaign's homebrew items (book HOMEBREW). */
   readonly magicItems = new Map<string, MagicItem>();
+  /** Race name lists (PHB "Names" sections). */
+  readonly names: NameList[] = [];
   private readonly listAdditions: SpellListAddition[] = [];
   private listCache = new Map<string, Set<string>>();
 
@@ -137,6 +139,7 @@ export class Content {
         case "items": this.items.set(r.id, d); break;
         case "spell-effects": this.spellEffects.set(r.id, d); break;
         case "magic-items": this.magicItems.set(r.id, d); break;
+        case "names": this.names.push(d); break;
       }
     }
   }

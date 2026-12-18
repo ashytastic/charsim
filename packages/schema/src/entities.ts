@@ -510,3 +510,19 @@ export const RollTable = Base.extend({
   cr: z.object({ min: z.number().min(0), max: z.number().min(0).optional() }).optional(),
 });
 export type RollTable = z.infer<typeof RollTable>;
+
+// ---------------------------------------------------------------- Character names (PHB race "Names" sections)
+
+export const NameKind = z.enum(["male", "female", "family", "child", "nickname", "virtue"]);
+export const NameList = Base.extend({
+  /** Race id the names belong to ("dwarf", "human"). */
+  race: Id,
+  /** Human ethnic group ("Calishite"), when a race has several naming cultures. */
+  group: z.string().optional(),
+  lists: z.array(z.object({ kind: NameKind, names: z.array(z.string().min(1)).min(1) })),
+  /** Family/clan name comes before the given name (dragonborn, Shou). */
+  familyFirst: z.boolean().optional(),
+  /** Races whose names this race also uses ("Half-elves use either human or elven naming conventions"). */
+  alsoUse: z.array(Id).optional(),
+});
+export type NameList = z.infer<typeof NameList>;

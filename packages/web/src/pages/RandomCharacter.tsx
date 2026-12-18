@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { bookAllowed, derive, generateCharacter, type AbilityMethod, type Generated, type LifeFact } from "@dnd/engine";
+import { bookAllowed, derive, generateCharacter, rollName, type AbilityMethod, type Generated, type LifeFact } from "@dnd/engine";
 import { supabase, must } from "../lib/supabase";
 import type { Json } from "../lib/database.types";
 import { useMyCampaigns } from "../lib/auth";
@@ -54,10 +54,12 @@ export default function RandomCharacter() {
     if (!content) return;
     try {
       setRollError(undefined);
-      setResult(generateCharacter(content, cryptoRng, {
+      const g = generateCharacter(content, cryptoRng, {
         level: lvl, race: race || undefined, class: cls || undefined, background: background || undefined,
         method: method || undefined, allowEvil, lifeTables: xge && life ? tables.data : undefined,
-      }));
+      });
+      setResult(g);
+      setName(g.name ?? "");
     } catch (e) {
       setRollError(e);
     }
@@ -130,6 +132,12 @@ export default function RandomCharacter() {
             {derived.issues.length > 0 && <p className="mt-2 text-sm text-red-600">Still to do: {derived.issues.join(" ")}</p>}
             <div className="mt-4 flex flex-wrap items-end gap-2">
               <div className="w-64"><Field label="Name" value={name} maxLength={80} placeholder={`${derived.race?.name ?? ""} ${derived.classes[0]?.name ?? ""}`.trim()} onChange={(e) => setName(e.target.value)} /></div>
+              {content.names.some((n) => n.race === result.data.race.id) && (
+                <Button variant="secondary" onClick={() => {
+                  const g = result.data.details.gender === "Female" ? "Female" : result.data.details.gender === "Male" ? "Male" : undefined;
+                  setName(rollName(content.names, result.data.race.id, cryptoRng, g)?.name ?? name);
+                }}>New name</Button>
+              )}
               <Button onClick={() => save.mutate()} disabled={save.isPending}>Keep this character</Button>
               <Button variant="secondary" onClick={roll}>Roll again</Button>
             </div>

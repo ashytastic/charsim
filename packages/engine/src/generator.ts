@@ -8,6 +8,7 @@ import type { AbilityMethod } from "./settings.ts";
 import { rollDice, type Rng } from "./encounters.ts";
 import { spellOptions } from "./spells.ts";
 import type { RollTable } from "@dnd/schema";
+import { rollName } from "./names.ts";
 import { lifeStoryText, rollLifeStory, type LifeStory } from "./life.ts";
 
 
@@ -55,6 +56,8 @@ export type Generated = {
   /** What was rolled, in order, for the preview ("Race: Hill Dwarf"…). */
   log: string[];
   life?: LifeStory;
+  /** Rolled from the race's name lists (absent for races without printed names). */
+  name?: string;
 };
 
 /**
@@ -245,10 +248,12 @@ export function generateCharacter(content: Content, rng: Rng = Math.random, opts
   const p = rollPersonality(rng, bg, opts.allowEvil);
   equipped.details = { ...equipped.details, ...p };
   log.push(`Alignment: ${p.alignment}`);
+  const rolled = rollName(content.names, race.id, rng);
+  if (rolled) equipped.details.gender = rolled.gender;
   let life: LifeStory | undefined;
   if (opts.lifeTables?.some((t) => t.category === "life")) {
     life = rollLifeStory(opts.lifeTables, equipped, content, rng, derive(equipped, content).abilities.cha.mod);
     equipped.details.backstory = lifeStoryText(life);
   }
-  return { data: equipped, log, life };
+  return { data: equipped, log, life, name: rolled?.name };
 }
