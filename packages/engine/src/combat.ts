@@ -30,6 +30,8 @@ export type Combatant = {
   /** Recharge abilities ("Recharge 5–6" → 5), and those spent: rolled for at the start of its turn (MM p. 11). */
   recharge?: Record<string, number>;
   spent?: string[];
+  /** Spells and effects players put on it (combat_events), ended by their caster. */
+  effects?: CombatEffect[];
   note?: string;
   /** Hidden from the order (fled, dead, not yet arrived) but kept. */
   out?: boolean;
@@ -171,11 +173,11 @@ export function rollDamage(parts: DamagePart[], rng: Rng, crit = false): RolledP
 }
 export type AttackRoll = { d20: number; other?: number; total: number; crit: boolean; miss: boolean; parts: RolledPart[] };
 /** A monster's attack: d20 + to hit (advantage/disadvantage roll two), natural 20 crits, natural 1 misses (PHB p. 194). */
-export function rollMonsterAttack(attack: { toHit: number; damage: DamagePart[] }, rng: Rng, mode: "normal" | "advantage" | "disadvantage" = "normal"): AttackRoll {
+export function rollMonsterAttack(attack: { toHit: number; damage: DamagePart[] }, rng: Rng, mode: "normal" | "advantage" | "disadvantage" = "normal", extra = 0): AttackRoll {
   const a = rollDice("d20", rng), b = mode === "normal" ? undefined : rollDice("d20", rng);
   const d20 = b === undefined ? a : mode === "advantage" ? Math.max(a, b) : Math.min(a, b);
   const crit = d20 === 20;
-  return { d20, ...(b !== undefined ? { other: d20 === a ? b : a } : {}), total: d20 + attack.toHit, crit, miss: d20 === 1, parts: rollDamage(attack.damage, rng, crit) };
+  return { d20, ...(b !== undefined ? { other: d20 === a ? b : a } : {}), total: d20 + attack.toHit + extra, crit, miss: d20 === 1, parts: rollDamage(attack.damage, rng, crit) };
 }
 export type MonsterSave = { ability: Ability; dc: number; damage?: DamagePart[]; half?: boolean };
 
@@ -185,4 +187,103 @@ export function useAbility(c: Combatant, name: string, legendaryCost?: number): 
   if (c.recharge?.[name] && !c.spent?.includes(name)) next = { ...next, spent: [...(next.spent ?? []), name] };
   if (legendaryCost && next.legendary) next = { ...next, legendary: { ...next.legendary, used: Math.min(next.legendary.max, next.legendary.used + legendaryCost) } };
   return next;
+}
+
+// ---------------------------------------------------------------- what players do to monsters (combat_events)
+
+/** A player's buff or debuff on a monster: dice (Bane) are added to its attacks and saves in the tracker. */
+export type CombatEffect = {
+  castUid: string; name: string; from: string; fromId?: string; concentration?: boolean; summary?: string;
+  dice?: { die: string; sign: 1 | -1; on: string[] };
+};
+/** Damage or healing from a player's sheet, numbers only (the same shape as character_hp_events). */
+export type CombatHpEvent = {
+  kind: "damage" | "healing"; spell: string;
+  parts: { amount: number; type?: string }[];
+  full?: boolean;
+  save?: { ability: Ability; dc: number; half: boolean };
+  attack?: { total: number; crit: boolean };
+  /** Spells and magic weapons: "nonmagical attacks" resistances don't apply. */
+  magical?: boolean;
+};
+export type CombatEvent = CombatHpEvent | { kind: "effect"; effect: CombatEffect } | { kind: "effect-end"; castUid: string };
+
+const ABILITY_LONG: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
+/** Rolled d20 bonus dice from effects (Bless +1d4, Bane −1d4) on this kind of roll. */
+export function effectDice(c: Combatant, on: string, rng: Rng): { total: number; text: string } {
+  let total = 0, text = "";
+  for (const e of c.effects ?? []) {
+    if (!e.dice?.on.includes(on)) continue;
+    const r = rollDice(e.dice.die, rng) * e.dice.sign;
+    total += r; text += ` ${r < 0 ? "−" : "+"} ${Math.abs(r)} (${e.name})`;
+  }
+  return { total, text };
+}
+
+/** Resistance, immunity, vulnerability (PHB p. 197); groups "from nonmagical attacks" skip magical sources. */
+function defenses(m: Monster | undefined, type: string | undefined, magical: boolean): "immune" | "resistant" | "vulnerable" | undefined {
+  if (!m || !type) return undefined;
+  const has = (groups: Monster["immunities"]) => groups.some((g) => g.types.includes(type as never) && !(magical && /nonmagical/i.test(g.note ?? "")));
+  return has(m.immunities) ? "immune" : has(m.resistances) ? "resistant" : has(m.vulnerabilities) ? "vulnerable" : undefined;
+}
+
+/**
+ * A player's damage or healing on a monster: the attack against its AC, or its own saving throw (with Bless/Bane
+ * dice), then resistances, immunities and vulnerabilities, then its hit points. Lines say what happened.
+ */
+export function applyHpEvent(c: Combatant, m: Monster | undefined, ev: CombatHpEvent, rng: Rng): { c: Combatant; lines: string[] } {
+  const who = `${c.name}: ${ev.spell}`;
+  if (ev.kind === "healing") {
+    const n = ev.full ? (c.maxHp ?? 0) : ev.parts.reduce((t, p) => t + p.amount, 0);
+    const next = healCombatant(c, n);
+    return { c: next, lines: [`${who} heals ${n} · ${next.hp}/${next.maxHp} HP`] };
+  }
+  const notes: string[] = [];
+  let factor = 1;
+  if (ev.attack) {
+    const ac = c.ac ?? 10;
+    if (!ev.attack.crit && ev.attack.total < ac) return { c, lines: [`${who} misses (${ev.attack.total} against AC ${ac})`] };
+    notes.push(ev.attack.crit ? "critical hit" : `hits AC ${ac} with ${ev.attack.total}`);
+  }
+  if (ev.save) {
+    const bonus = m ? (m.saves[ev.save.ability] ?? mod(m.abilities[ev.save.ability])) : 0;
+    const d20 = rollDice("d20", rng), extra = effectDice(c, "save", rng);
+    const total = d20 + bonus + extra.total, made = total >= ev.save.dc;
+    notes.push(`${ABILITY_LONG[ev.save.ability]} save ${total} (d20 ${d20}${bonus ? ` ${bonus < 0 ? "−" : "+"} ${Math.abs(bonus)}` : ""}${extra.text}) vs DC ${ev.save.dc}: ${made ? "made" : "failed"}`);
+    if (!made && c.resist && c.resist.used < c.resist.max) notes.push(`Legendary Resistance can turn it into a success (${c.resist.max - c.resist.used} left)`);
+    if (made) {
+      if (!ev.save.half) return { c, lines: [`${who}: ${notes.join("; ")}, no damage`] };
+      factor = 0.5;
+    }
+  }
+  let total = 0;
+  const parts: string[] = [];
+  for (const p of ev.parts) {
+    let n = Math.floor(p.amount * factor);
+    const def = defenses(m, p.type, ev.magical ?? false);
+    if (def === "immune") n = 0; else if (def === "resistant") n = Math.floor(n / 2); else if (def === "vulnerable") n *= 2;
+    total += n;
+    parts.push(`${n}${p.type ? ` ${p.type}` : ""}${def ? ` (${def})` : ""}`);
+  }
+  const next = damageCombatant(c, total);
+  return { c: next, lines: [`${who}${notes.length ? `: ${notes.join("; ")}` : ""} · ${parts.join(" + ")} damage · ${next.hp}/${next.maxHp} HP${next.hp === 0 ? " (down)" : ""}`] };
+}
+
+/** Apply any combat event to a combat: damage/healing (needs the monster), an effect starting or ending. */
+export function applyCombatEvent(state: CombatState, target: string, ev: CombatEvent, monsters: Map<string, Monster>, rng: Rng, from = "a player"): CombatState {
+  if (ev.kind === "effect-end") {
+    const ended = state.combatants.filter((c) => c.effects?.some((e) => e.castUid === ev.castUid));
+    if (!ended.length) return state;
+    const name = ended[0]!.effects!.find((e) => e.castUid === ev.castUid)!.name;
+    return logged({ ...state, combatants: state.combatants.map((c) => (c.effects?.some((e) => e.castUid === ev.castUid) ? { ...c, effects: c.effects.filter((e) => e.castUid !== ev.castUid) } : c)) },
+      [`${name} ends on ${ended.map((c) => c.name).join(", ")}`]);
+  }
+  const c = state.combatants.find((x) => x.uid === target);
+  if (!c) return logged(state, [`${ev.kind === "effect" ? ev.effect.name : ev.spell} from ${from}: its target has left the fight`]);
+  if (ev.kind === "effect") {
+    return logged(updateCombatant(state, c.uid, (x) => ({ ...x, effects: [...(x.effects ?? []).filter((e) => e.castUid !== ev.effect.castUid), ev.effect] })),
+      [`${c.name}: ${ev.effect.name} from ${ev.effect.from}${ev.effect.summary ? ` (${ev.effect.summary})` : ""}`]);
+  }
+  const r = applyHpEvent(c, c.monster ? monsters.get(c.monster) : undefined, ev, rng);
+  return logged(updateCombatant(state, c.uid, () => r.c), r.lines.map((l) => `${from} → ${l}`));
 }

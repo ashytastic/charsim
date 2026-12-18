@@ -153,6 +153,38 @@ isOneToOne: false
       referencedColumns: ["campaign_id","user_id"]
     }
                   ]
+                },"combat_events": {
+                  Row: {
+                    "campaign_id": string,"created_at": string,"created_by": string,"encounter_id": string,"event": NonNullable<Json>,"from_character_id": string | null,"from_name": string,"id": string,"target": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campaign_id": string,"created_at"?: string,"created_by"?: string,"encounter_id": string,"event": NonNullable<Json>,"from_character_id"?: string | null,"from_name": string,"id"?: string,"target": string
+                  }
+                  Update: {
+                    "campaign_id"?: string,"created_at"?: string,"created_by"?: string,"encounter_id"?: string,"event"?: NonNullable<Json>,"from_character_id"?: string | null,"from_name"?: string,"id"?: string,"target"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "combat_events_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "combat_events_encounter_id_fkey"
+      columns: ["encounter_id"]
+isOneToOne: false
+      referencedRelation: "encounters"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "combat_events_from_character_id_fkey"
+      columns: ["from_character_id"]
+isOneToOne: false
+      referencedRelation: "characters"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"content": {
                   Row: {
                     "book": string,"collection": string,"data": NonNullable<Json>,"id": string
@@ -253,7 +285,12 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "campaign_party":
+            "campaign_enemies":
+{ Args: { "p_campaign": string }; Returns: {
+              "down": boolean,"effects": Json,"encounter_id": string,"encounter_name": string,"name": string,"uid": string
+            }[]
+                           },
+"campaign_party":
 { Args: { "p_campaign": string }; Returns: {
               "id": string,"name": string,"owner_id": string
             }[]

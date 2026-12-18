@@ -76,7 +76,10 @@ export type PlayState = {
 
 export type TurnState = { active: boolean; round: number; init?: number; moved: number; dash: number; difficult: boolean; action: boolean; bonus: boolean; reaction: boolean };
 /** rowIds: character_effects rows created on party members' sheets for this cast. */
-export type CastRecord = { uid: string; name: string; targets: string[]; summary: string; concentration: boolean; rowIds?: string[] };
+/** foes: monsters in the DM's combat tracker it was put on (ending it tells the tracker). */
+export type CastRecord = { uid: string; name: string; targets: string[]; summary: string; concentration: boolean; rowIds?: string[]; foes?: Foe[] };
+/** A monster in a running combat, as players see it (campaign_enemies). */
+export type Foe = { encounter: string; uid: string; name: string };
 
 /** One active buff/debuff: engine effects plus d20 dice (Bless) the sheet adds to rolls. */
 export type ActiveEffect = {

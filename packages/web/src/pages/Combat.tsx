@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  addCharacter, addLair, addMonsters, combatOrder, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
+  addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
 } from "@dnd/engine";
 import { CONDITIONS, DAMAGE_TYPES, type Monster, type StatEntry } from "@dnd/schema";
@@ -47,6 +47,17 @@ export default function Combat() {
     queryKey: ["hp-pending", id],
     queryFn: async () => must(await supabase.from("character_hp_events").select("id, character_id").eq("campaign_id", id)),
   });
+  // what players' sheets aimed at the monsters (combat_events): claimed one by one (deleted) and applied below
+  const incoming = useQuery({
+    queryKey: ["combat-events", eid], refetchInterval: 30_000,
+    queryFn: async () => must(await supabase.from("combat_events").select("id, target, from_name, event").eq("encounter_id", eid).order("created_at")),
+  });
+  useEffect(() => {
+    const ch = supabase.channel(`combat-events:${eid}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "combat_events", filter: `encounter_id=eq.${eid}` }, () => void qc.invalidateQueries({ queryKey: ["combat-events", eid] }))
+      .subscribe();
+    return () => { void supabase.removeChannel(ch); };
+  }, [eid, qc]);
   useEffect(() => {
     const ch = supabase.channel(`combat:${id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "characters", filter: `campaign_id=eq.${id}` }, () => void qc.invalidateQueries({ queryKey: ["characters", id] }))
@@ -97,6 +108,19 @@ export default function Combat() {
     return next;
   });
 
+  const claiming = useRef(false);
+  useEffect(() => {
+    const r = incoming.data?.[0];
+    if (!r || !state || claiming.current) return;
+    claiming.current = true;
+    void (async () => {
+      const del = await supabase.from("combat_events").delete().eq("id", r.id).select("id");
+      if (del.data?.length) set((s) => applyCombatEvent(s, r.target, r.event as unknown as CombatEvent, byId, cryptoRng, r.from_name));
+      qc.setQueryData<typeof incoming.data>(["combat-events", eid], (rows) => rows?.filter((x) => x.id !== r.id));
+      claiming.current = false;
+    })();
+  }, [incoming.data, state === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState({ monster: "", count: 1, pc: "" });
   const [note, setNote] = useState<string | null>(null);
@@ -137,8 +161,9 @@ export default function Combat() {
     set((s) => updateCombatant(s, c.uid, (x) => useAbility(x, e.name, legendaryCost)));
     const key = Date.now() + Math.random();
     if (e.attack) {
-      const a = rollMonsterAttack(e.attack, cryptoRng, mode);
-      setRolls((x) => [{ key, from: c.name, name: e.name, parts: a.miss ? [] : a.parts, attack: a }, ...x].slice(0, 12));
+      const extra = effectDice(c, "attack", cryptoRng);
+      const a = rollMonsterAttack(e.attack, cryptoRng, mode, extra.total);
+      setRolls((x) => [{ key, from: c.name, name: `${e.name}${extra.text ? ` (to hit${extra.text})` : ""}`, parts: a.miss ? [] : a.parts, attack: a }, ...x].slice(0, 12));
     } else if (e.save) {
       setRolls((x) => [{ key, from: c.name, name: e.name, parts: rollDamage(e.save!.damage ?? [], cryptoRng), save: e.save as MonsterSave }, ...x].slice(0, 12));
     }
@@ -169,7 +194,7 @@ export default function Combat() {
         {note && <p className="mt-2 text-sm text-sky-700 dark:text-sky-300" role="status">{note}</p>}
         {(state.log ?? []).length > 0 && (
           <ul className="mt-2 space-y-0.5 text-xs text-muted" aria-label="Combat log">
-            {state.log!.slice(-4).map((l, i) => <li key={i}>{l}</li>)}
+            {state.log!.slice(-6).map((l, i) => <li key={i}>{l}</li>)}
           </ul>
         )}
       </Card>
@@ -379,6 +404,12 @@ function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, s
         {c.legendary && <Pips label="Legendary" max={c.legendary.max} used={c.legendary.used} set={(used) => set((x) => ({ ...x, legendary: { ...x.legendary!, used } }))} />}
         {c.resist && <Pips label="Legendary Resistance" max={c.resist.max} used={c.resist.used} set={(used) => set((x) => ({ ...x, resist: { ...x.resist!, used } }))} />}
         {!open && c.spent?.map((k) => <span key={k} className="rounded-full bg-amber-500/20 px-2 text-amber-700 dark:text-amber-300">{k} spent</span>)}
+        {c.effects?.map((e) => (
+          <span key={e.castUid} className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-sky-800 dark:text-sky-200" title={e.summary || undefined}>
+            {e.name}<span className="text-subtle"> · {e.from}{e.concentration ? " (C)" : ""}</span>
+            <button type="button" aria-label={`End ${e.name} on ${c.name}`} className="text-subtle hover:text-ink" onClick={() => set((x) => ({ ...x, effects: x.effects?.filter((y) => y.castUid !== e.castUid) }))}>×</button>
+          </span>
+        ))}
         {conditions.map((k) => (
           <span key={k} className="inline-flex items-center gap-1 rounded-full bg-raised px-2 py-0.5">
             {titleCase(k)}{c.timers?.[k] ? <span className="text-subtle" title="Rounds left, counted at the end of its turns"> · {c.timers[k]} rd</span> : null}

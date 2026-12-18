@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Monster } from "@dnd/schema";
 import {
-  addCharacter, addLair, addMonsters, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
+  addCharacter, addLair, addMonsters, applyCombatEvent, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
 } from "./combat.ts";
 import { mulberry32 } from "./generator.ts";
 
@@ -106,5 +106,40 @@ describe("combat tracker", () => {
     const adv = rollMonsterAttack(bite, mulberry32(9), "advantage");
     expect(adv.d20).toBeGreaterThanOrEqual(adv.other!);
     expect(rollDamage([{ average: 5, type: "fire" }], () => 0.5)).toEqual([{ amount: 5, type: "fire", dice: "5" }]);
+  });
+
+  it("player damage on a monster: AC, its own save with Bane, resistances to nonmagical attacks, effects starting and ending", () => {
+    const golem = {
+      ...mon("golem", 10, 30, "4d10+8", 14), traits: [], actions: [], reactions: [],
+      saves: { dex: 2 }, immunities: [{ types: ["poison"] }], vulnerabilities: [{ types: ["thunder"] }],
+      resistances: [{ types: ["bludgeoning", "piercing", "slashing"], note: "from nonmagical attacks" }],
+    } as unknown as Monster;
+    const ms = new Map([["golem", golem]]);
+    let s = addMonsters(newCombat(), [{ monster: "golem", count: 1 }], ms, mulberry32(1));
+    const g = s.combatants[0]!.uid;
+    const hp = () => s.combatants[0]!.hp;
+    s = applyCombatEvent(s, g, { kind: "damage", spell: "Longsword", parts: [{ amount: 9, type: "slashing" }], attack: { total: 13, crit: false } }, ms, () => 0.5, "Bruenor");
+    expect([hp(), s.log!.at(-1)]).toEqual([30, "Bruenor → Golem: Longsword misses (13 against AC 14)"]);
+    s = applyCombatEvent(s, g, { kind: "damage", spell: "Longsword", parts: [{ amount: 9, type: "slashing" }], attack: { total: 14, crit: false } }, ms, () => 0.5);
+    expect(hp()).toBe(26); // nonmagical: halved
+    s = applyCombatEvent(s, g, { kind: "damage", spell: "+1 Longsword", parts: [{ amount: 9, type: "slashing" }], attack: { total: 20, crit: false }, magical: true }, ms, () => 0.5);
+    expect(hp()).toBe(17);
+    s = applyCombatEvent(s, g, { kind: "damage", spell: "Thunderwave", parts: [{ amount: 3, type: "thunder" }, { amount: 5, type: "poison" }], save: { ability: "con", dc: 13, half: true }, magical: true }, ms, () => 0.99);
+    // d20 20 + 0 ≥ 13: made, half of 3 = 1, doubled (vulnerable) = 2; poison immune
+    expect(hp()).toBe(15);
+    // Bane from a player: −1d4 on its saves
+    s = applyCombatEvent(s, g, { kind: "effect", effect: { castUid: "bane1", name: "Bane", from: "Elora", concentration: true, dice: { die: "1d4", sign: -1, on: ["attack", "save"] } } }, ms, () => 0.5);
+    expect(s.combatants[0]!.effects!.map((e) => e.name)).toEqual(["Bane"]);
+    // d20 = 12 (rng .55), +2 Dex, −3 (Bane d4 at .55) = 11 < 12: fails, full 10 fire
+    s = applyCombatEvent(s, g, { kind: "damage", spell: "Fireball", parts: [{ amount: 10, type: "fire" }], save: { ability: "dex", dc: 12, half: true }, magical: true }, ms, () => 0.55);
+    expect(hp()).toBe(5);
+    expect(s.log!.at(-1)).toMatch(/Dexterity save 11 \(d20 12 \+ 2 − 3 \(Bane\)\) vs DC 12: failed/);
+    s = applyCombatEvent(s, g, { kind: "effect-end", castUid: "bane1" }, ms, () => 0.5);
+    expect(s.combatants[0]!.effects).toEqual([]);
+    expect(s.log!.at(-1)).toBe("Bane ends on Golem");
+    s = applyCombatEvent(s, g, { kind: "healing", spell: "Cure Wounds", parts: [{ amount: 100 }] }, ms, () => 0.5);
+    expect(hp()).toBe(30);
+    s = applyCombatEvent(s, "gone", { kind: "healing", spell: "Cure Wounds", parts: [{ amount: 1 }] }, ms, () => 0.5);
+    expect(s.log!.at(-1)).toMatch(/has left the fight/);
   });
 });

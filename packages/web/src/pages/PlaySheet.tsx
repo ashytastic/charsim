@@ -11,6 +11,7 @@ import {
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
   newUid, normalizeSettings, rechargeAtDawn, spellRoll, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
   type Companion, type CompanionKind, type CreatureView, type WildShapeState, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
+  type Foe,
 } from "@dnd/engine";
 import { useAuth } from "../lib/auth";
 import { useCharacter, useCharacterDraft, type Draft } from "../lib/characters";
@@ -41,7 +42,11 @@ type Proto = {
   form?: WildShapeState;
 };
 
-type Target = { kind: "self" } | { kind: "ally"; id: string; name: string } | { kind: "enemy" } | { kind: "none" };
+/** enemy with foe = a monster in the DM's combat tracker (campaign_enemies); without = "an enemy", noted for the DM. */
+type Target = { kind: "self" } | { kind: "ally"; id: string; name: string } | { kind: "enemy"; foe?: Foe } | { kind: "none" };
+/** A monster in a started combat of this campaign, as players may see it. */
+type EnemyRow = { encounter_id: string; encounter_name: string; uid: string; name: string; down: boolean; effects: { castUid: string; fromId: string | null }[] };
+const targetName = (t: Target) => (t.kind === "self" ? "you" : t.kind === "ally" ? t.name : t.kind === "enemy" ? t.foe?.name ?? "an enemy" : "");
 /** initiative = a Dexterity check that also takes initiative-only dice (Gift of Alacrity). */
 type RollKind = "attack" | "save" | "check" | "initiative";
 
@@ -189,6 +194,8 @@ type HpEvent = {
   full?: boolean;
   save?: { ability: Ability; dc: number; half: boolean };
   attack?: { total: number; crit: boolean };
+  /** Spells and magic weapons (monsters' "nonmagical attacks" resistances don't apply). */
+  magical?: boolean;
 };
 const sumParts = (e: HpEvent) => e.parts.reduce((n, x) => n + x.amount, 0);
 
@@ -252,6 +259,9 @@ export default function PlaySheet() {
 
 type RemoteRow = { id: string; from_name: string; effect: Json };
 type HpRow = { id: string; from_name: string; event: Json };
+/** A number the player rolled with real dice, typed into the roll entry dialog. */
+type EntryField = { key: string; label: string; hint?: string; kind: "number" | "check" };
+type Entry = { title: string; hint?: string; fields: EntryField[]; confirm: (v: Record<string, number | boolean>) => void };
 
 function useMedia(query: string) {
   const [on, setOn] = useState(() => matchMedia(query).matches);
@@ -327,8 +337,11 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       qc.setQueryData<RemoteRow[]>(["effects", id], (rows) => rows?.filter((r) => !gone.includes(r.id)));
       void supabase.from("character_effects").delete().in("id", gone);
     }
-    const ended = prev.cast.filter((c) => !next.cast.some((x) => x.uid === c.uid)).map((c) => c.uid);
+    const endedRecs = prev.cast.filter((c) => !next.cast.some((x) => x.uid === c.uid));
+    const ended = endedRecs.map((c) => c.uid);
     if (ended.length) void supabase.from("character_effects").delete().eq("from_character_id", id).in("effect->>castUid", ended);
+    const foeEnds = endedRecs.flatMap((c) => (c.foes ?? []).map((f) => ({ f, castUid: c.uid })));
+    if (foeEnds.length) void endOnFoes(foeEnds);
     return { ...dr, data: { ...dr.data, play: {
       ...pl, hp: next.hp, tempHp: next.temp, hitDiceUsed: next.hitDiceUsed, deathSaves: next.death, conditions: next.conditions,
       exhaustion: next.exhaustion, concentration: next.concentration, turn: next.turn, effects: next.effects.filter((e) => !e.remoteId), cast: next.cast, form: next.form,
@@ -340,7 +353,15 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     queryFn: async () => (await supabase.rpc("campaign_party", { p_campaign: campaignId })).data ?? [],
   });
   const allies = (party.data ?? []).filter((c) => c.id !== id).map((c) => ({ id: c.id, name: c.name }));
-  const [asking, setAsking] = useState<{ title: string; hint?: string; confirm: (t: Target[]) => void } | null>(null);
+  // monsters in the DM's started combats (names only): targets for spells, attacks and effects
+  const enemiesQ = useQuery({
+    queryKey: ["enemies", campaignId], refetchInterval: 30_000,
+    queryFn: async () => ((await supabase.rpc("campaign_enemies", { p_campaign: campaignId })).data ?? []) as unknown as EnemyRow[],
+  });
+  const foes: (Foe & { down: boolean; encounterName: string })[] = (enemiesQ.data ?? []).map((e) => ({ encounter: e.encounter_id, uid: e.uid, name: e.name, down: e.down, encounterName: e.encounter_name }));
+  const [asking, setAskingRaw] = useState<{ title: string; hint?: string; attack?: boolean; confirm: (t: Target[]) => void } | null>(null);
+  const setAsking = (a: typeof asking) => { if (a) void enemiesQ.refetch(); setAskingRaw(a); };
+  const [entering, setEntering] = useState<Entry | null>(null);
   const edit = { set: (fn: (c: CharacterData) => CharacterData) => update((dr) => ({ ...dr, data: fn(dr.data) })) };
   const setPlay = (fn: (pl: CharacterData["play"]) => CharacterData["play"]) => edit.set((c) => ({ ...c, play: fn(c.play) }));
 
@@ -412,6 +433,42 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   }, [id, qc, isOwner, readOnly]);
   const current = useRef({ p, d, fv, dice });
   current.current = { p, d, fv, dice };
+
+  /** Send something to monsters in the DM's tracker (combat_events); the tracker applies it. */
+  const sendFoes = async (rows: { f: Foe; event: Record<string, unknown> }[], what: string) => {
+    if (!rows.length) return;
+    const { error } = await supabase.from("combat_events").insert(rows.map(({ f, event }) => ({
+      encounter_id: f.encounter, campaign_id: campaignId, target: f.uid, from_character_id: id, from_name: name, event: event as unknown as NonNullable<Json>,
+    })));
+    if (error) current.current.dice.toast(`${what} not delivered`, [info("Couldn't reach the DM's combat tracker", error.message)]);
+  };
+  /** Tell the tracker that effects this character put on monsters have ended. */
+  async function endOnFoes(ends: { f: Foe; castUid: string }[]) {
+    await sendFoes(ends.map(({ f, castUid }) => ({ f, event: { kind: "effect-end", castUid } })), "End of effect");
+  }
+
+  // Concentration and ended effects, made sure: effects this character put on others (party members' sheets,
+  // monsters in the tracker) whose cast record is gone are ended, whatever ended it (a failed save, another
+  // spell, another device) and even if an earlier request failed. Rows younger than 15 s are left alone (in flight).
+  const castKey = p.cast.map((c) => c.uid).join(",");
+  useEffect(() => {
+    if (!isOwner || readOnly) return;
+    const t = setTimeout(async () => {
+      const live = () => new Set(current.current.p.cast.map((c) => c.uid));
+      const cutoff = Date.now() - 15_000;
+      const rows = (await supabase.from("character_effects").select("id, created_at, effect").eq("from_character_id", id)).data ?? [];
+      const stale = rows.filter((r) => { const u = (r.effect as { castUid?: string } | null)?.castUid; return u && !live().has(u) && Date.parse(r.created_at) < cutoff; }).map((r) => r.id);
+      if (stale.length) await supabase.from("character_effects").delete().in("id", stale);
+      const enemies = ((await supabase.rpc("campaign_enemies", { p_campaign: campaignId })).data ?? []) as unknown as EnemyRow[];
+      const ends = enemies.flatMap((e) => e.effects.filter((x) => x.fromId === id && !live().has(x.castUid)).map((x) => ({ f: { encounter: e.encounter_id, uid: e.uid, name: e.name }, castUid: x.castUid })));
+      if (!ends.length) return;
+      // not twice: an end already waiting for the tracker
+      const waiting = new Set(((await supabase.from("combat_events").select("event").eq("from_character_id", id)).data ?? [])
+        .map((r) => r.event as { kind?: string; castUid?: string }).filter((e) => e.kind === "effect-end").map((e) => e.castUid));
+      await endOnFoes(ends.filter((x) => !waiting.has(x.castUid)));
+    }, 2000);
+    return () => clearTimeout(t);
+  }, [castKey, isOwner, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   const claiming = useRef(false);
   useEffect(() => {
     const r = hpQ.data?.[0];
@@ -437,7 +494,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
    * Roll a spell's damage or healing (spell-damage data) and deal it out: yourself here, party members through their own
    * sheets, enemies as a note for the DM. One roll covers every target (PHB p. 196); darts and rays go to a single target.
    */
-  const spellHp = (sid: string, level: number, c: Derived["casters"][number], targets: Target[], lines: Line[], atk?: { line: Line; nat?: number }): ((x: Proto) => Proto) => {
+  const spellHp = (sid: string, level: number, c: Derived["casters"][number], targets: Target[], lines: Line[], atk?: { line: Line; nat?: number }, entered?: Record<string, number | boolean>): ((x: Proto) => Proto) => {
     const s = content.spells.get(sid)!, sd = content.spellDamage.get(sid)!;
     const roll = spellRoll(sd, s.level, level, d.level, d.abilities[c.ability].mod);
     const healing = sd.kind === "healing" && !sd.multiplier;
@@ -450,19 +507,42 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       const ev: HpEvent = { kind: "healing", spell: s.name, parts: [{ amount: 0 }], full: true };
       return deal(ev, real, lines, "all hit points");
     }
-    if (dice.physical) {
-      lines.push({ label: what, detail: `${roll.count > 1 ? `${roll.count} × ` : ""}${show(false)}`, note: `${sd.attack && sd.kind === "damage" ? `On a critical hit: ${show(true)}. ` : ""}Each target enters the total on their own sheet${saveText}` });
+    if (dice.physical && !entered) {
+      // real dice: the player types what they rolled, then it is dealt out like a digital roll
+      const needs = real.some((t) => t.kind === "self" || t.kind === "ally" || (t.kind === "enemy" && t.foe));
+      lines.push({ label: what, detail: `${roll.count > 1 ? `${roll.count} × ` : ""}${show(false)}`, note: `${sd.attack && sd.kind === "damage" ? `On a critical hit: ${show(true)}. ` : ""}${needs ? "Enter what you rolled in the box that opened" : "Tell your DM the total"}${saveText}` });
+      if (needs) {
+        const fields: EntryField[] = [];
+        for (let i = 0; i < roll.count; i++) {
+          const n = roll.count > 1 ? ` ${i + 1}` : "";
+          if (sd.attack) {
+            fields.push({ key: `atk${i}`, label: `Spell attack${n}: total`, hint: `d20 + ${c.attack}${i === 0 && atk?.line.detail ? ` (${atk.line.detail})` : ""}`, kind: "number" });
+            if (sd.kind === "damage") fields.push({ key: `crit${i}`, label: `Attack${n} was a natural 20 (critical hit: dice doubled)`, kind: "check" });
+          }
+          roll.parts.forEach((x, j) => fields.push({ key: `dmg${i}_${j}`, label: `${what}${n}${x.type ? ` (${x.type})` : ""}`, hint: `${x.expr}${sd.attack && sd.kind === "damage" ? `; critical: ${doubleDice(x.expr)}` : ""}`, kind: "number" }));
+        }
+        setEntering({ title: `${s.name}: what did you roll?`, hint: saveText ? saveText.slice(3) : undefined, fields, confirm: (v) => {
+          const l: Line[] = [];
+          setP(spellHp(sid, level, c, targets, l, undefined, v));
+          dice.toast(s.name, l);
+        } });
+      }
       return (x) => x;
     }
     // one roll per dart or ray; each ray after the first gets its own attack roll
     const events: HpEvent[] = [];
     for (let i = 0; i < roll.count; i++) {
-      const a = sd.attack ? (i === 0 ? atk : dice.d20(`Spell attack ${i + 1}`, c.attack, "attack")) : undefined;
-      if (a && i > 0) lines.push(a.line);
+      const typed = (k: string) => Math.max(0, Math.floor(Number(entered?.[k]) || 0));
+      const a = !sd.attack ? undefined
+        : entered ? { line: { label: `Spell attack${roll.count > 1 ? ` ${i + 1}` : ""}`, total: typed(`atk${i}`), detail: "your roll", crit: entered[`crit${i}`] ? "hit" as const : undefined }, nat: entered[`crit${i}`] ? 20 : undefined }
+        : (i === 0 ? atk : dice.d20(`Spell attack ${i + 1}`, c.attack, "attack"));
+      if (a && (i > 0 || entered)) lines.push(a.line);
       const crit = sd.kind === "damage" && a?.nat === 20;
-      const rolled = roll.parts.map((x) => ({ ...rollDamage(x.expr, crit), type: x.type }));
+      const rolled = entered
+        ? roll.parts.map((x, j) => ({ total: typed(`dmg${i}_${j}`), detail: "your roll", type: x.type }))
+        : roll.parts.map((x) => ({ ...rollDamage(x.expr, crit), type: x.type }));
       lines.push({ label: `${what}${roll.count > 1 ? ` ${i + 1}` : ""}${crit ? " (critical: dice doubled)" : ""}`, total: rolled.reduce((n, x) => n + x.total, 0), detail: rolled.map((x) => `${x.detail}${x.type ? ` ${x.type}` : ""}`).join(" + ") });
-      events.push({ kind: sd.kind, spell: s.name, parts: rolled.map((x) => ({ amount: x.total, type: x.type })), save, attack: a?.line.total !== undefined ? { total: a.line.total, crit } : undefined });
+      events.push({ kind: sd.kind, spell: s.name, parts: rolled.map((x) => ({ amount: x.total, type: x.type })), save, attack: a?.line.total !== undefined ? { total: a.line.total, crit } : undefined, magical: true });
     }
     if (sd.note) lines.push(info("Note", sd.note));
     if (sd.multiplier) {
@@ -501,12 +581,14 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       void supabase.from("character_hp_events").insert(allies.map((t) => ({ character_id: t.id, campaign_id: campaignId, from_character_id: id, from_name: name, event: ev as unknown as NonNullable<Json> })))
         .then(({ error }) => { if (error) toast(`${ev.spell} not delivered`, [info("Couldn't reach their sheet", error.message)]); });
     }
+    void sendFoes(targets.flatMap((t) => (t.kind === "enemy" && t.foe ? [{ f: t.foe, event: { ...ev } }] : [])), ev.spell);
     for (const t of targets) {
       if (t.kind === "self") {
         const r = hpOutcome(ev, p, { d, fv, dice });
         lines.push(info("You", ""), ...r.lines);
         next = r.apply;
       } else if (t.kind === "ally") lines.push(info(t.name, `${ev.kind === "healing" ? "Healing" : ev.save ? "Their save is rolled" : ev.attack ? "Checked against their AC" : "Damage"} on their sheet`));
+      else if (t.kind === "enemy" && t.foe) lines.push(info(t.foe.name, `${summary} · sent to the DM's combat tracker (${ev.kind === "healing" ? "it heals" : ev.save ? "it rolls its save" : ev.attack ? "checked against its AC" : "it takes the damage"})`));
       else if (t.kind === "enemy") lines.push(info("An enemy", `${summary} · your DM applies it`));
     }
     return next;
@@ -535,10 +617,13 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
           else { const r = rollDamage(extra.tempHp); const p2 = next; next = (x) => { const y = p2(x); return { ...y, temp: Math.max(y.temp, r.total) }; }; lines.push({ label: "Temporary hit points", total: r.total, detail: r.detail }); }
         }
       } else if (t.kind === "ally") { others.push(t.name); lines.push(info(t.name, `${sum || fx.name} · added to their sheet`)); }
+      else if (t.kind === "enemy" && t.foe) { others.push(t.foe.name); lines.push(info(t.foe.name, `${sum || fx.name} · shown in the DM's combat tracker`)); }
       else if (t.kind === "enemy") { others.push("an enemy"); lines.push(info("An enemy", `${sum || fx.name} · your DM tracks it on their side`)); }
     }
+    const foeTargets = targets.flatMap((t) => (t.kind === "enemy" && t.foe ? [t.foe] : []));
+    void sendFoes(foeTargets.map((f) => ({ f, event: { kind: "effect", effect: { castUid, name: fx.name, from: name, fromId: id, concentration: !!fx.concentration, summary: sum || fx.note || "", ...(fx.dice ? { dice: fx.dice } : {}) } } })), fx.name);
     if (others.length) {
-      const rec: CastRecord = { uid: castUid, name: fx.name, targets: others, summary: sum || fx.note || "", concentration: !!fx.concentration };
+      const rec: CastRecord = { uid: castUid, name: fx.name, targets: others, summary: sum || fx.note || "", concentration: !!fx.concentration, ...(foeTargets.length ? { foes: foeTargets } : {}) };
       const prev = next;
       next = (x) => { const y = prev(x); return { ...y, cast: [...y.cast, rec] }; };
     }
@@ -578,10 +663,16 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       const tempHp = fx.tempHp && fx.upcastTempHp && up ? fx.tempHp.replace(/\+ (\d+)$/, (_, n: string) => `+ ${Number(n) + fx.upcastTempHp! * up}`) : fx.tempHp;
       next = applyTo({ name: s.name, spell: sid, effects, dice: fx.dice, concentration: conc, note: fx.note }, targets, lines, { hpGain, tempHp });
     } else {
-      const names = targets.map((t) => (t.kind === "self" ? "you" : t.kind === "ally" ? t.name : t.kind === "enemy" ? "an enemy" : "")).filter(Boolean);
+      const names = targets.map(targetName).filter(Boolean);
       if (names.length) lines.push(info("Target", names.join(", ")));
       const others = names.filter((n) => n !== "you");
-      if (others.length && conc) next = (x) => ({ ...x, cast: [...x.cast, { uid: newUid(), name: s.name, targets: others, summary: "", concentration: true }] });
+      if (others.length && conc) {
+        // a concentration spell on monsters (Hold Person…): the tracker shows it until your concentration ends
+        const uid = newUid();
+        const foeTargets = targets.flatMap((t) => (t.kind === "enemy" && t.foe ? [t.foe] : []));
+        void sendFoes(foeTargets.map((f) => ({ f, event: { kind: "effect", effect: { castUid: uid, name: s.name, from: name, fromId: id, concentration: true, summary: "concentration" } } })), s.name);
+        next = (x) => ({ ...x, cast: [...x.cast, { uid, name: s.name, targets: others, summary: "", concentration: true, ...(foeTargets.length ? { foes: foeTargets } : {}) }] });
+      }
     }
     if (sd?.when === "later") {
       const r = spellRoll(sd, s.level, level, d.level, d.abilities[c.ability].mod);
@@ -611,6 +702,31 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       dice.toast(s.name, lines);
     } });
   };
+  /** A weapon attack at chosen targets: rolled here (or typed from real dice), then the hit is checked by the target's sheet or the DM's tracker. */
+  const attackAt = (a: Derived["attacks"][number]) => setAsking({ title: `Attack with ${a.name}`, hint: `${signed(a.bonus)} to hit · ${a.damage} ${a.type ?? ""}`.trim(), attack: true, confirm: (targets) => {
+    const send = (total: number, crit: boolean, amount: number, lines: Line[]) => {
+      const ev: HpEvent = { kind: "damage", spell: a.name, parts: [{ amount, ...(a.type ? { type: a.type } : {}) }], attack: { total, crit }, magical: !!a.magical };
+      setP(deal(ev, targets, lines, `${amount}${a.type ? ` ${a.type}` : ""} damage if ${total} hits`));
+      dice.toast(a.name, lines);
+    };
+    if (dice.physical) {
+      setEntering({ title: `${a.name}: what did you roll?`, fields: [
+        { key: "atk", label: "Attack roll: total", hint: `d20 ${signed(a.bonus)}`, kind: "number" },
+        { key: "crit", label: "It was a critical hit (dice doubled)", kind: "check" },
+        { key: "dmg", label: `Damage${a.type ? ` (${a.type})` : ""}`, hint: `${a.damage}; critical: ${doubleDice(a.damage.split("(")[0]!)}`, kind: "number" },
+      ], confirm: (v) => {
+        const total = Math.floor(Number(v.atk) || 0), amount = Math.max(0, Math.floor(Number(v.dmg) || 0));
+        send(total, !!v.crit, amount, [{ label: "To hit", total, detail: "your roll", crit: v.crit ? "hit" : undefined }, { label: "Damage", total: amount, detail: `your roll${a.type ? ` ${a.type}` : ""}` }]);
+      } });
+      return;
+    }
+    const hit = dice.d20("To hit", a.bonus, "attack");
+    const crit = hit.nat !== undefined && hit.nat >= d.critMin;
+    if (hit.nat === 1) return dice.toast(a.name, [hit.line, info("Missed", "Natural 1: the attack misses")]);
+    if (crit) hit.line.crit = "hit";
+    const r = rollDamage(a.damage, crit);
+    send(hit.line.total!, crit, r.total, [hit.line, { label: crit ? "Damage (critical: dice doubled)" : "Damage", total: r.total, detail: `${r.detail} ${a.type ?? ""}`.trim() }]);
+  } });
   const applyCustom = (fx: Omit<ActiveEffect, "uid" | "from">) =>
     setAsking({ title: `Apply ${fx.name}`, hint: summarize(fx), confirm: (t) => { const lines: Line[] = []; const next = applyTo(fx, t, lines); setP(next); dice.toast(fx.name, lines); } });
   const receive = (fx: Omit<ActiveEffect, "uid">) => {
@@ -653,7 +769,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
           {p.form && <FormCard d={d} p={p} setP={setP} dice={dice} />}
           <TurnCard d={d} p={p} setP={setP} dice={dice} />
           <Abilities d={d} base={base} p={p} dice={dice} />
-          <Actions d={d} base={base} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} content={content} edit={edit} />
+          <Actions d={d} base={base} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} content={content} edit={edit} aim={readOnly ? undefined : attackAt} />
         </div>
 
         {tablet && (
@@ -694,7 +810,8 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       )}
 
       <Toasts toasts={toasts} clear={() => setToasts([])} phone={!tablet} />
-      {asking && <TargetDialog {...asking} self={name} allies={allies} close={() => setAsking(null)} />}
+      {asking && <TargetDialog {...asking} self={name} allies={allies} foes={foes} close={() => setAsking(null)} />}
+      {entering && <EntryDialog {...entering} close={() => setEntering(null)} />}
     </div>
   );
 }
@@ -1226,7 +1343,7 @@ function Abilities({ d, base, p, dice }: { d: Derived; base: Derived; p: Proto; 
 
 // ------------------------------------------------------------------ actions, resources, slots, rests
 
-function Actions({ d, base, data, p, setP, setPlay, dice, content, edit }: { d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice; content: Content; edit: Edit }) {
+function Actions({ d, base, data, p, setP, setPlay, dice, content, edit, aim }: { d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; setPlay: SetPlay; dice: Dice; content: Content; edit: Edit; aim?: (a: Derived["attacks"][number]) => void }) {
   const [resting, setResting] = useState(false);
   const play = data.play;
   const resources = d.resources.filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
@@ -1282,13 +1399,14 @@ function Actions({ d, base, data, p, setP, setPlay, dice, content, edit }: { d: 
           <h3 className="mb-1 font-medium">{p.form ? "Your own attacks (normal form)" : "Attacks"}{d.extraAttack > 1 && <span className="font-normal text-subtle"> · {d.extraAttack} per Attack action</span>}</h3>
           <ul className="divide-y divide-line">
             {d.attacks.map((a) => (
-              <li key={a.uid}>
-                <button type="button" onClick={() => attack(a)} className="flex w-full flex-wrap items-baseline gap-x-3 py-1.5 text-left hover:bg-raised">
+              <li key={a.uid} className="flex items-center gap-1">
+                <button type="button" onClick={() => attack(a)} className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 py-1.5 text-left hover:bg-raised">
                   <span className="min-w-0 flex-1 font-medium">{a.name}</span>
                   <span className={`w-14 tabular-nums ${tone(a.bonus, base.attacks.find((x) => x.uid === a.uid)?.bonus ?? a.bonus)}`}>{signed(a.bonus)}<DiceMark p={p} kind="attack" /></span>
                   <span className="w-36 text-muted">{a.damage} {a.type}</span>
                   {a.notes.length > 0 && <span className="basis-full text-xs text-subtle">{a.notes.join(", ")}</span>}
                 </button>
+                {aim && a.damage !== "–" && <Button variant="ghost" className="shrink-0 px-2 py-0.5 text-xs" aria-label={`Attack a target with ${a.name}`} title="Pick a target: the hit and damage reach their sheet or the DM's combat tracker" onClick={() => aim(a)}>Target…</Button>}
               </li>
             ))}
           </ul>
@@ -1554,7 +1672,8 @@ function BuffsPanel({ p, setP, content, dice, applyCustom, receive }: { p: Proto
   const buffSpells = [...content.spellEffects.keys()].map((id) => ({ id, name: content.name("spell", id) })).sort((a, b) => a.name.localeCompare(b.name));
   const end = (uid: string) => {
     const e = p.effects.find((x) => x.uid === uid);
-    setP((x) => ({ ...x, effects: x.effects.filter((y) => y.uid !== uid), ...(e?.concentration && e.from === "you" ? { concentration: undefined } : {}) }));
+    // your own concentration effect ending ends the concentration, and with it the same spell on everyone else
+    setP((x) => { const y = { ...x, effects: x.effects.filter((z) => z.uid !== uid) }; return e?.concentration && e.from === "you" ? dropConc(y) : y; });
     if (e) dice.toast(e.name, [info(e.name, "Ended")]);
   };
   const endCast = (uid: string) => {
@@ -1651,12 +1770,28 @@ function BuffsPanel({ p, setP, content, dice, applyCustom, receive }: { p: Proto
 }
 
 /** "Who is it for?": yourself, party members, an enemy (the DM tracks enemies), or no one in particular. */
-function TargetDialog({ title, hint, self, allies, confirm, close }: { title: string; hint?: string; self: string; allies: { id: string; name: string }[]; confirm: (t: Target[]) => void; close: () => void }) {
+function TargetDialog({ title, hint, self, allies, foes, attack, confirm, close }: {
+  title: string; hint?: string; self: string; allies: { id: string; name: string }[]; foes: (Foe & { down: boolean; encounterName: string })[];
+  /** A weapon attack: no "yourself" or "no one". */
+  attack?: boolean; confirm: (t: Target[]) => void; close: () => void;
+}) {
   const [picked, setPicked] = useState<string[]>([]);
   const toggle = (k: string) => setPicked((x) => (k === "none" ? (x.includes("none") ? [] : ["none"]) : x.includes(k) ? x.filter((y) => y !== k) : [...x.filter((y) => y !== "none"), k]));
-  const options: [string, string][] = [["self", `Yourself (${self})`], ...allies.map((a) => [`ally:${a.id}`, a.name] as [string, string]), ["enemy", "An enemy"], ["none", "No one in particular (an area, an object…)"]];
+  const options: [string, string, string?][] = [
+    ...(attack ? [] : [["self", `Yourself (${self})`] as [string, string]]),
+    ...allies.map((a) => [`ally:${a.id}`, a.name] as [string, string]),
+    ...foes.map((f) => [`foe:${f.encounter}:${f.uid}`, `${f.name}${f.down ? " (down)" : ""}`, foes.some((g) => g.encounter !== f.encounter) ? f.encounterName : "in the DM's combat"] as [string, string, string]),
+    ["enemy", foes.length ? "Another enemy (not in the DM's tracker)" : "An enemy", "your DM tracks it"],
+    ...(attack ? [] : [["none", "No one in particular (an area, an object…)"] as [string, string]]),
+  ];
   const go = () => {
-    const t: Target[] = picked.map((k) => (k === "self" ? { kind: "self" } : k === "enemy" ? { kind: "enemy" } : k === "none" ? { kind: "none" } : { kind: "ally", id: k.slice(5), name: allies.find((a) => a.id === k.slice(5))?.name ?? "Ally" }));
+    const t: Target[] = picked.map((k): Target => {
+      if (k === "self") return { kind: "self" };
+      if (k === "enemy") return { kind: "enemy" };
+      if (k === "none") return { kind: "none" };
+      if (k.startsWith("foe:")) { const f = foes.find((x) => `foe:${x.encounter}:${x.uid}` === k)!; return { kind: "enemy", foe: { encounter: f.encounter, uid: f.uid, name: f.name } }; }
+      return { kind: "ally", id: k.slice(5), name: allies.find((a) => a.id === k.slice(5))?.name ?? "Ally" };
+    });
     close(); confirm(t);
   };
   return (
@@ -1668,10 +1803,10 @@ function TargetDialog({ title, hint, self, allies, confirm, close }: { title: st
           {hint && <p className="mt-1 text-xs text-sky-700 dark:text-sky-300">{hint}</p>}
         </div>
         <ul className="divide-y divide-line rounded-md border border-line">
-          {options.map(([k, label]) => (
+          {options.map(([k, label, note]) => (
             <li key={k}><label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-raised">
               <input type="checkbox" className="accent-accent-solid" checked={picked.includes(k)} onChange={() => toggle(k)} /> {label}
-              {k === "enemy" && <span className="ml-auto text-xs text-subtle">your DM tracks it</span>}
+              {note && <span className="ml-auto text-xs text-subtle">{note}</span>}
             </label></li>
           ))}
         </ul>
@@ -1680,6 +1815,42 @@ function TargetDialog({ title, hint, self, allies, confirm, close }: { title: st
           <Button onClick={go} disabled={!picked.length}>Confirm</Button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Real dice: the player types the totals they rolled, and the sheet deals them out like a digital roll. */
+function EntryDialog({ title, hint, fields, confirm, close }: Entry & { close: () => void }) {
+  const [v, setV] = useState<Record<string, string | boolean>>({});
+  const missing = fields.some((f) => f.kind === "number" && (v[f.key] === undefined || v[f.key] === ""));
+  const go = () => {
+    close();
+    confirm(Object.fromEntries(fields.map((f) => [f.key, f.kind === "check" ? !!v[f.key] : Number(v[f.key])])));
+  };
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={title} onClick={close}>
+      <form className="w-full max-w-sm space-y-3 rounded-lg border border-line bg-surface p-4 shadow-xl" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); if (!missing) go(); }}>
+        <div>
+          <h2 className="text-lg font-semibold">{title}</h2>
+          <p className="text-sm text-muted">Roll your dice and enter the totals.</p>
+          {hint && <p className="mt-1 text-xs text-sky-700 dark:text-sky-300">{hint}</p>}
+        </div>
+        <div className="space-y-2">
+          {fields.map((f, i) => f.kind === "check" ? (
+            <label key={f.key} className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent-solid" checked={!!v[f.key]} onChange={(e) => setV({ ...v, [f.key]: e.target.checked })} /> {f.label}</label>
+          ) : (
+            <label key={f.key} className="block text-sm">
+              <span className="font-medium">{f.label}</span>{f.hint && <span className="ml-1 text-xs text-subtle">{f.hint}</span>}
+              <input type="number" inputMode="numeric" autoFocus={i === 0} aria-label={f.label} value={(v[f.key] as string | undefined) ?? ""} onChange={(e) => setV({ ...v, [f.key]: e.target.value })}
+                className="mt-1 w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-base tabular-nums" />
+            </label>
+          ))}
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={close}>Cancel</Button>
+          <Button type="submit" disabled={missing}>Apply</Button>
+        </div>
+      </form>
     </div>
   );
 }

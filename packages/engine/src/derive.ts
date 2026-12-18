@@ -47,7 +47,8 @@ export type Caster = {
   cantrips: number; known?: number; prepared?: number; spellbookMin?: number; maxSpellLevel: number;
   lists: string[]; extraSpells: string[]; ritual: string; progression: Progression; classLevel: number;
 };
-export type Attack = { uid: string; name: string; bonus: number; damage: string; type?: string; notes: string[]; custom?: boolean };
+/** magical: a magic weapon (monsters' resistance to nonmagical attacks doesn't apply). */
+export type Attack = { uid: string; name: string; bonus: number; damage: string; type?: string; notes: string[]; custom?: boolean; magical?: boolean };
 
 export type Derived = {
   level: number;
@@ -622,7 +623,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
     if (w.versatile) notesW.push(`two-handed ${fmt(w.versatile)}`);
     if (w.range) notesW.push(`range ${w.range.normal}/${w.range.long} ft.`);
     if (!weaponProf(it)) notesW.push("not proficient");
-    attacks.push({ uid: inv.uid, name: magicItemView(content, inv)?.name ?? it.name, bonus: atkBonus, damage: fmt(dice), type: w.damage?.type, notes: notesW });
+    attacks.push({ uid: inv.uid, name: magicItemView(content, inv)?.name ?? it.name, bonus: atkBonus, damage: fmt(dice), type: w.damage?.type, notes: notesW, ...(inv.magic ? { magical: true } : {}) });
   }
   attacks.push({ uid: "unarmed", name: "Unarmed strike", bonus: mod.str + prof + (bonuses.attack ?? 0) + (bonuses["melee-attack"] ?? 0), damage: `${Math.max(0, 1 + mod.str)}`, type: "bludgeoning", notes: [] });
 
