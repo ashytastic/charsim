@@ -350,11 +350,12 @@ export function applyRewards(ch: CharacterData, r: { coins?: Coins; items?: Rewa
   return { ...ch, coins, inventory: [...ch.inventory, ...added], xp: (ch.xp ?? 0) + (r.xp ?? 0) };
 }
 
-/** One roll on an adventure's random encounter table: the row and how many of its monster turn up. */
-export function rollAdventureTable(t: AdventureTable, rng: Rng = Math.random): { roll: number; row: AdventureTable["rows"][number]; count: number } {
+/** One roll on an adventure's random encounter table: the row and how many of each of its monsters turn up. */
+export function rollAdventureTable(t: AdventureTable, rng: Rng = Math.random): { roll: number; row: AdventureTable["rows"][number]; groups: Group[] } {
   const roll = 1 + Math.floor(rng() * dieSides(t.die));
   const row = rowFor(t.rows, roll);
-  return { roll, row, count: Math.max(1, rollDice(row.dice, rng)) };
+  const groups = row.groups.map((g) => ({ monster: g.monster, count: Math.max(1, rollDice(g.dice, rng)), ...(g.name ? { name: g.name } : {}) }));
+  return { roll, row, groups };
 }
 
 /** An adventure area's monsters as encounter groups (printed names and hit points kept). */

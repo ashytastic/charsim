@@ -600,7 +600,9 @@ export const AdventureLocation = z.object({
   map: Id.optional(),
   areas: z.array(AdventureArea).min(1),
 });
-/** A random encounter table: each row rolls a number of one kind of monster. */
+/** One kind of monster in a random encounter row: how many to roll ("1d4 + 1" as "1d4+1"). */
+export const AdventureRollGroup = z.object({ monster: Id, dice: z.string(), name: z.string().optional() });
+/** A random encounter table: each row rolls numbers of one or more kinds of monster (or none: "None", a battlefield). */
 export const AdventureTable = z.object({
   id: Id,
   name: Text,
@@ -608,7 +610,12 @@ export const AdventureTable = z.object({
   die: z.string(),
   /** When to roll ("Once during the day and once at night: d20, 17–20 = encounter"). */
   note: z.string().optional(),
-  rows: z.array(z.object({ min: z.number().int().positive(), max: z.number().int().positive(), monster: Id, dice: z.string(), label: Text })).min(1),
+  rows: z.array(z.object({
+    min: z.number().int().positive(), max: z.number().int().positive(), label: Text,
+    groups: z.array(AdventureRollGroup).default([]),
+    /** What the row's encounter is about, briefly (friendly elves, a battlefield). */
+    note: z.string().optional(),
+  })).min(1),
 });
 export type AdventureTable = z.infer<typeof AdventureTable>;
 /** A map cropped from the page scan, stored in the private "adventure-maps" bucket at {book}/{id}.webp. */

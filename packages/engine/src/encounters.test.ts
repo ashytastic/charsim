@@ -122,13 +122,18 @@ describe.skipIf(!hasContent)("encounters (DMG pp. 82–83) and treasure (pp. 136
 describe("adventure encounters", () => {
   const table = {
     id: "t", name: "T", page: 1, die: "d12",
-    rows: [{ min: 1, max: 2, monster: "stirge", dice: "1d8+2", label: "Stirges" }, { min: 3, max: 12, monster: "owlbear", dice: "1", label: "Owlbear" }],
+    rows: [
+      { min: 1, max: 2, label: "Stirges", groups: [{ monster: "stirge", dice: "1d8+2" }] },
+      { min: 3, max: 11, label: "Owlbear", groups: [{ monster: "owlbear", dice: "1" }] },
+      { min: 12, max: 12, label: "None", groups: [] },
+    ],
   };
   it("rolls a row and its number of monsters", () => {
     const low = rollAdventureTable(table, () => 0);
-    expect([low.roll, low.row.monster, low.count]).toEqual([1, "stirge", 3]);
-    const high = rollAdventureTable(table, () => 0.99);
-    expect([high.roll, high.row.monster, high.count]).toEqual([12, "owlbear", 1]);
+    expect([low.roll, low.groups]).toEqual([1, [{ monster: "stirge", count: 3 }]]);
+    const mid = rollAdventureTable(table, () => 0.9);
+    expect([mid.roll, mid.groups]).toEqual([11, [{ monster: "owlbear", count: 1 }]]);
+    expect(rollAdventureTable(table, () => 0.99).groups).toEqual([]);
   });
   it("keeps printed names and hit points", () => {
     expect(areaGroups([{ monster: "goblin", count: 1, name: "Yeemik", hp: 12 }, { monster: "goblin", count: 5 }]))

@@ -445,9 +445,10 @@ function AdventurePanel({ adventure, monsters, busy, onPick }: {
               <span className="min-w-0 flex-1 truncate" title={t.note}>{t.name}</span>
               <Button variant="secondary" className="px-1.5 py-0 text-xs" disabled={busy} aria-label={`Roll ${t.name}`} onClick={() => {
                 const r = rollAdventureTable(t);
-                const groups = [{ monster: r.row.monster, count: r.count }];
-                setRolled(`${t.die} ${r.roll}: ${r.count} × ${nameOf(r.row.monster)}`);
-                onPick(`${t.name}: ${r.count} × ${nameOf(r.row.monster)}`, groups, `${adventure.name}, p. ${t.page}. Rolled ${r.roll} on ${t.die}: ${r.row.label}.`, false);
+                const what = r.groups.length ? who(r.groups) : "no monsters";
+                setRolled(`${t.die} ${r.roll}: ${r.row.label} (${what})${!r.groups.length && r.row.note ? `. ${r.row.note}` : ""}`);
+                if (!r.groups.length) return;
+                onPick(`${t.name}: ${r.row.label}`, r.groups, `${adventure.name}, p. ${t.page}. Rolled ${r.roll} on ${t.die}: ${r.row.label}.${r.row.note ? ` ${r.row.note}` : ""}`, false);
               }}>Roll</Button>
             </div>
           ))}
