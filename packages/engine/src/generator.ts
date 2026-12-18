@@ -3,7 +3,7 @@ import { emptyCharacter, type CharacterData } from "./character.ts";
 import type { Content } from "./content.ts";
 import { ABILITIES, derive, type ChoiceSlot, type Derived } from "./derive.ts";
 import { anyOfSlots, applyStartingEquipment, equipmentLines } from "./equipment.ts";
-import { POINT_BUY_BUDGET, POINT_BUY_COST, STANDARD_ARRAY } from "./rules.ts";
+import { STANDARD_ARRAY } from "./rules.ts";
 import type { AbilityMethod } from "./settings.ts";
 import { rollDice, type Rng } from "./encounters.ts";
 import { spellOptions } from "./spells.ts";
