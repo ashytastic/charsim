@@ -116,6 +116,7 @@ export default function Encounters() {
                 <li key={r.id} className={`flex items-center gap-2 py-1.5 ${cur?.id === r.id ? "font-semibold" : ""}`}>
                   <button type="button" className="min-w-0 flex-1 truncate text-left hover:text-accent" onClick={() => open(r)}>{r.name}</button>
                   {(r.data as unknown as EncounterData).awarded && <Badge tone="green">Rewarded</Badge>}
+                  <Link to={`/campaign/${id}/combat/${r.id}`} className="px-1 text-xs text-accent hover:underline" aria-label={`Run ${r.name}`}>{(r.data as unknown as { combat?: unknown }).combat ? "Resume" : "Run"}</Link>
                   <Button variant="ghost" className="px-2 py-0.5 text-xs" aria-label={`Delete ${r.name}`} onClick={() => void remove(r.id, r.name)}>Delete</Button>
                 </li>
               ))}
@@ -379,7 +380,7 @@ function Editor({ cur, set, setData, content, monsters, tables, live, xpMode, sa
   );
 }
 
-function MonsterCard({ m }: { m: Monster }) {
+export function MonsterCard({ m }: { m: Monster }) {
   const sp = m.speed;
   const speed = [`${sp.walk} ft.`, sp.fly && `fly ${sp.fly} ft.`, sp.swim && `swim ${sp.swim} ft.`, sp.climb && `climb ${sp.climb} ft.`, sp.burrow && `burrow ${sp.burrow} ft.`].filter(Boolean).join(", ");
   const entries = (label: string, list: { name: string; text: string }[]) => list.length > 0 && (

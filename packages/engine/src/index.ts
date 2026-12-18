@@ -11,3 +11,4 @@ export * from "./merge.ts";
 export * from "./generator.ts";
 export * from "./life.ts";
 export * from "./names.ts";
+export * from "./combat.ts";

@@ -45,7 +45,7 @@ DMG XP thresholds; easy/moderate/difficult → easy/medium/hard; risk-of-death t
 (difficult+death = deadly) and favours dangerous monsters. Party strength adjusted for magic items;
 optional "worn down" checkbox. Environment filters, per-monster reroll, saved to campaign.
 Rewards from DMG treasure tables, editable, pushed into player inventories; XP in XP mode.
-Combat tracker later.
+Combat tracker (done): initiative order, rounds, monster HP/conditions/notes saved with the encounter; PC damage via their sheets.
 
 ## Design
 Modern, dark default + light mode, one accent, serif headings only. Clean main screen
