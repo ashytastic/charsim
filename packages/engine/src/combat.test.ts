@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Monster } from "@dnd/schema";
 import {
-  addCharacter, addMonsters, combatOrder, damageCombatant, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
+  addCharacter, addLair, addMonsters, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
 } from "./combat.ts";
 import { mulberry32 } from "./generator.ts";
 
@@ -9,6 +9,15 @@ import { mulberry32 } from "./generator.ts";
 const mon = (id: string, dex: number, hp: number, formula: string, ac: number) =>
   ({ id, name: id[0]!.toUpperCase() + id.slice(1), abilities: { str: 10, dex, con: 10, int: 10, wis: 10, cha: 10 }, hp: { average: hp, formula }, ac: [{ value: ac }] }) as unknown as Monster;
 const monsters = new Map([["goblin", mon("goblin", 14, 7, "2d6", 15)], ["ogre", mon("ogre", 8, 59, "7d10 + 21", 11)]]);
+const wyrm = {
+  ...mon("wyrm", 10, 200, "16d12+96", 18),
+  traits: [{ name: "Legendary Resistance", text: "", usage: { perDay: 3 } }],
+  actions: [{ name: "Breath", text: "", usage: { recharge: 5 } }, { name: "Bite", text: "" }],
+  reactions: [],
+  legendary: { count: 3, text: "", actions: [{ name: "Wing", text: "", usage: { cost: 2 } }] },
+} as unknown as Monster;
+for (const m of monsters.values()) Object.assign(m, { traits: [], actions: [], reactions: [] });
+monsters.set("wyrm", wyrm);
 
 describe("combat tracker", () => {
   it("adds numbered monsters with rolled initiative and average or rolled hit points", () => {
@@ -51,5 +60,51 @@ describe("combat tracker", () => {
     expect(damageCombatant(g, 5)).toMatchObject({ hp: 5, temp: undefined });
     expect(damageCombatant(g, 20).hp).toBe(0);
     expect(healCombatant({ ...g, hp: 2 }, 10).hp).toBe(7);
+  });
+
+  it("legendary actions return and recharges roll at the start of the monster's turn; lair acts on 20, losing ties", () => {
+    let s = addMonsters(newCombat(), [{ monster: "wyrm", count: 1 }], monsters, mulberry32(5));
+    s = addCharacter(s, { id: "p", name: "Hero", dex: 3, init: 20 });
+    s = addLair(s);
+    const w = s.combatants[0]!;
+    expect([w.legendary, w.resist, w.recharge]).toEqual([{ max: 3, used: 0 }, { max: 3, used: 0 }, { Breath: 5 }]);
+    s = updateCombatant(s, w.uid, (c) => ({ ...c, init: 20 }));
+    expect(combatOrder(s).map((c) => c.kind)).toEqual(["pc", "monster", "lair"]);
+    s = updateCombatant(s, w.uid, (c) => useAbility(useAbility(c, "Breath"), "Wing", 2));
+    expect(s.combatants[0]).toMatchObject({ spent: ["Breath"], legendary: { used: 2 } });
+    // a d6 of 6 (rng 0.99) recharges it, 1 (rng 0) doesn't
+    s = nextTurn(s, () => 0.99); // Hero
+    s = nextTurn(s, () => 0);    // wyrm: d6 = 1
+    expect(s.combatants[0]).toMatchObject({ spent: ["Breath"], legendary: { used: 0 } });
+    expect(s.log!.at(-1)).toMatch(/Breath not recharged \(d6: 1\)/);
+    s = nextTurn(s, () => 0.99); // lair
+    s = nextTurn(s, () => 0.99); // round 2, Hero
+    s = nextTurn(s, () => 0.99); // wyrm: d6 = 6
+    expect(s.combatants[0]!.spent).toBeUndefined();
+    expect(s.round).toBe(2);
+  });
+
+  it("conditions with rounds end after that many of the creature's own turns", () => {
+    let s = addCharacter(addCharacter(newCombat(), { id: "a", name: "A", dex: 2, init: 15 }), { id: "b", name: "B", dex: 0, init: 10 });
+    const b = s.combatants[1]!.uid;
+    s = updateCombatant(s, b, (c) => ({ ...c, conditions: ["prone", "frightened"], timers: { frightened: 2 } }));
+    s = nextTurn(s); s = nextTurn(s); // A, B
+    s = nextTurn(s); // end of B's 1st turn
+    expect(s.combatants[1]!.timers).toEqual({ frightened: 1 });
+    s = nextTurn(s); s = nextTurn(s); // end of B's 2nd turn
+    expect(s.combatants[1]!.conditions).toEqual(["prone"]);
+    expect(s.log).toContain("B: frightened ends");
+  });
+
+  it("monster attacks: natural 20 doubles the dice, not the modifier; natural 1 misses", () => {
+    const bite = { toHit: 14, damage: [{ average: 19, dice: "2d10+8", type: "piercing" }, { average: 7, dice: "2d6", type: "fire" }] };
+    const crit = rollMonsterAttack(bite, () => 0.999);
+    expect(crit).toMatchObject({ d20: 20, total: 34, crit: true, miss: false });
+    expect(crit.parts.map((p) => [p.dice, p.amount])).toEqual([["4d10+8", 48], ["4d6", 24]]);
+    const fumble = rollMonsterAttack(bite, () => 0);
+    expect([fumble.miss, fumble.parts[0]!.amount]).toEqual([true, 10]);
+    const adv = rollMonsterAttack(bite, mulberry32(9), "advantage");
+    expect(adv.d20).toBeGreaterThanOrEqual(adv.other!);
+    expect(rollDamage([{ average: 5, type: "fire" }], () => 0.5)).toEqual([{ amount: 5, type: "fire", dice: "5" }]);
   });
 });

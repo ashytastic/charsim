@@ -438,6 +438,8 @@ export const StatEntry = z.object({
   text: Text,
   usage: Usage.optional(),
   attack: MonsterAttack.optional(),
+  /** The first saving throw the entry calls for, with the damage printed with it (data/scripts/build/mm-post.mjs). */
+  save: z.object({ ability: Ability, dc: z.number().int().positive(), damage: z.array(Damage).optional(), half: z.boolean().optional() }).optional(),
   /** Entries that only apply to one printed variant ("Type 1" of the yuan-ti malison's "Actions for Type 1"). */
   variant: z.string().optional(),
 });
