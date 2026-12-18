@@ -81,6 +81,38 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"character_hp_events": {
+                  Row: {
+                    "campaign_id": string,"character_id": string,"created_at": string,"created_by": string,"event": NonNullable<Json>,"from_character_id": string | null,"from_name": string,"id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campaign_id": string,"character_id": string,"created_at"?: string,"created_by"?: string,"event": NonNullable<Json>,"from_character_id"?: string | null,"from_name": string,"id"?: string
+                  }
+                  Update: {
+                    "campaign_id"?: string,"character_id"?: string,"created_at"?: string,"created_by"?: string,"event"?: NonNullable<Json>,"from_character_id"?: string | null,"from_name"?: string,"id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "character_hp_events_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "character_hp_events_character_id_fkey"
+      columns: ["character_id"]
+isOneToOne: false
+      referencedRelation: "characters"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "character_hp_events_from_character_id_fkey"
+      columns: ["from_character_id"]
+isOneToOne: false
+      referencedRelation: "characters"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"character_notes": {
                   Row: {
                     "body": string,"character_id": string,"owner_id": string,"updated_at": string

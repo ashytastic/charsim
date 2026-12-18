@@ -281,6 +281,37 @@ export const SpellEffect = z.object({
 });
 export type SpellEffect = z.infer<typeof SpellEffect>;
 
+/** A spell's damage or healing roll (living sheet: rolled from the cast toast, applied to chosen party members). */
+const DamageDice = z.string().regex(/^\d+(d\d+)?( \+ \d+)?$/);
+export const SpellDamage = z.object({
+  id: Id,
+  spell: Id,
+  kind: z.enum(["damage", "healing"]),
+  /** One roll; several parts add up (Flame Strike: 4d6 fire + 4d6 radiant). No type = the type the caster chooses. */
+  parts: z.array(z.object({ dice: DamageDice, type: DamageType.optional(), mod: z.boolean().optional() })).min(1),
+  /** Healing: add the spellcasting ability modifier (Cure Wounds). */
+  addMod: z.boolean().optional(),
+  /** Healing that restores every hit point (Power Word Heal). */
+  full: z.boolean().optional(),
+  attack: z.enum(["melee", "ranged"]).optional(),
+  save: z.object({ ability: z.enum(["str", "dex", "con", "int", "wis", "cha"]), half: z.boolean() }).optional(),
+  /** Separate rolls: darts, rays, beams (Magic Missile 3, Scorching Ray 3, Eldritch Blast 1). */
+  count: z.number().int().positive().optional(),
+  /** Added per slot level above the spell's level ("every" = per that many levels: Spiritual Weapon 2). */
+  upcast: z.object({ dice: DamageDice.optional(), count: z.number().int().positive().optional(), every: z.number().int().positive().optional() }).optional(),
+  /** Cantrip growth at 5th, 11th and 17th level: more dice, or more beams (Eldritch Blast). */
+  cantrip: z.enum(["dice", "count"]).optional(),
+  /** "later": the dice are rolled after casting (a smite on the next hit, Hex, an aura at the start of a turn, a bonus-action attack). */
+  when: z.enum(["later"]).optional(),
+  /** Healing per point of damage rolled (Life Transference: twice the necrotic damage you take). */
+  multiplier: z.number().int().positive().optional(),
+  /** The printed sentence the numbers come from (the builder checks it is in the spell text). */
+  check: Text,
+  note: Text.optional(),
+  source: SourceRef,
+});
+export type SpellDamage = z.infer<typeof SpellDamage>;
+
 /** Later books add existing spells to class lists (XGE, TCE optional expanded lists). */
 export const SpellListAddition = z.object({
   id: Id,

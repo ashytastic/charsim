@@ -6,10 +6,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Effect } from "@dnd/schema";
+import type { Ability, Effect } from "@dnd/schema";
 import {
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
-  newUid, normalizeSettings, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
+  newUid, normalizeSettings, spellRoll, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
   type Companion, type CompanionKind, type CreatureView, type WildShapeState, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
 } from "@dnd/engine";
 import { useAuth } from "../lib/auth";
@@ -123,6 +123,112 @@ function rollDamage(expr: string, crit = false): { total: number; detail: string
   return { total: Math.max(0, total), detail: parts.join(" ") };
 }
 
+// ------------------------------------------------------------------ hit points
+
+type HpCtx = { d: Derived; fv?: CreatureView; dice: Dice };
+/** What a hit-point change shows (toast lines) and does (a play-state update). */
+type HpResult = { lines: Line[]; apply: (x: Proto) => Proto };
+
+/**
+ * Damage (PHB p. 197): temporary hit points first, then a Wild Shape form (PHB p. 67: at 0 you revert and the rest carries
+ * over), then your own; dropping to 0 or taking damage at 0; a concentration save (DC 10 or half the damage).
+ */
+function takeDamage(p: Proto, n: number, { d, fv, dice }: HpCtx): HpResult {
+  const fromTemp = Math.min(p.temp, n);
+  let rest = n - fromTemp;
+  const lines: Line[] = [];
+  let form = p.form;
+  if (form && fv) {
+    const toForm = Math.min(form.hp, rest);
+    const left = form.hp - toForm;
+    rest -= toForm;
+    lines.push(info(`${fv.name} form`, `${toForm} damage · ${left}/${fv.hpMax} HP left`));
+    if (left === 0) { lines.push(info("You revert", rest ? `${rest} damage carries over to your normal form` : "Back in your normal form")); form = undefined; }
+    else form = { ...form, hp: left };
+    if (!rest) {
+      const dc = Math.max(10, Math.floor(n / 2));
+      const r = p.concentration ? dice.d20(`Concentration save (DC ${dc})`, fv.abilities.con.save, "save") : undefined;
+      let endConc = false;
+      if (r) { if (r.line.total !== undefined) { endConc = r.line.total < dc; r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; } lines.push(r.line); }
+      return { lines, apply: (x) => { const y = { ...x, temp: x.temp - fromTemp, form }; return endConc ? dropConc(y) : y; } };
+    }
+  }
+  const hp = Math.max(0, p.hp - rest), overflow = rest - p.hp;
+  lines.push(info("Damage taken", `${n}${fromTemp ? ` (${fromTemp} from temporary HP)` : ""} · ${hp}/${d.hp.max} HP left`));
+  let endConc = false;
+  if (p.hp > 0 && hp === 0 && overflow >= d.hp.max) lines.push(info("Instant death", `${overflow} damage left over is at least your hit point maximum`));
+  else if (p.hp > 0 && hp === 0) lines.push(info("Down", "You fall unconscious and start making death saves"));
+  else if (p.hp === 0) lines.push(info("Death save failed", "Damage at 0 hit points counts as a failure"));
+  if (p.concentration && hp > 0) {
+    const dc = Math.max(10, Math.floor(n / 2));
+    const r = dice.d20(`Concentration save (DC ${dc})`, d.abilities.con.save, "save");
+    if (r.line.total !== undefined) { endConc = r.line.total < dc; r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; }
+    lines.push(r.line);
+  }
+  return {
+    lines,
+    apply: (x) => { const y = { ...x, form: hp === 0 ? undefined : form, temp: x.temp - fromTemp, hp, death: x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death }; return endConc || (hp === 0 && x.concentration) ? dropConc(y) : y; },
+  };
+}
+
+/** Healing: a Wild Shape form heals first; your own hit points reset death saves. */
+function takeHealing(p: Proto, n: number, { d, fv }: HpCtx): HpResult {
+  if (p.form && fv) return {
+    lines: [info(`${fv.name} form healed`, `${n} · ${Math.min(fv.hpMax, p.form.hp + n)}/${fv.hpMax} HP`)],
+    apply: (x) => (x.form ? { ...x, form: { ...x.form, hp: Math.min(fv.hpMax, x.form.hp + n) } } : x),
+  };
+  return { lines: [info("Healed", `${n} · ${Math.min(d.hp.max, p.hp + n)}/${d.hp.max} HP`)], apply: (x) => ({ ...x, hp: Math.min(d.hp.max, x.hp + n), death: { ok: 0, fail: 0 } }) };
+}
+
+/** A spell's damage or healing on one character, as sent between sheets (character_hp_events.event): numbers only. */
+type HpEvent = {
+  kind: "damage" | "healing"; spell: string;
+  parts: { amount: number; type?: string }[];
+  /** Healing: every hit point (Power Word Heal). */
+  full?: boolean;
+  save?: { ability: Ability; dc: number; half: boolean };
+  attack?: { total: number; crit: boolean };
+};
+const sumParts = (e: HpEvent) => e.parts.reduce((n, x) => n + x.amount, 0);
+
+/** Apply a spell to this character: the attack against its AC or its own saving throw, then resistances (PHB p. 197), then the damage. */
+function hpOutcome(ev: HpEvent, p: Proto, ctx: HpCtx): HpResult {
+  const { d, fv, dice } = ctx;
+  if (ev.kind === "healing") return takeHealing(p, ev.full ? (fv ? fv.hpMax : d.hp.max) : sumParts(ev), ctx);
+  const lines: Line[] = [];
+  let parts = ev.parts.map((x) => ({ ...x }));
+  if (ev.attack) {
+    const ac = fv ? fv.ac : d.ac.value;
+    if (!ev.attack.crit && ev.attack.total < ac) return { lines: [info("Missed", `Attack ${ev.attack.total} against your AC ${ac}`)], apply: (x) => x };
+    lines.push(info(ev.attack.crit ? "Critical hit" : "Hit", `Attack ${ev.attack.total} against your AC ${ac}`));
+  }
+  if (ev.save) {
+    const mod = fv ? fv.abilities[ev.save.ability].save : d.abilities[ev.save.ability].save;
+    const r = dice.d20(`${ABILITY_NAMES[ev.save.ability]} save (DC ${ev.save.dc})`, mod, "save");
+    const total = sumParts(ev);
+    if (r.line.total === undefined) {
+      r.line.note = ev.save.half ? `Full damage applied. If you make it, use Heal to give back ${total - Math.floor(total / 2)}` : `Full damage applied. If you make it, use Heal to give back ${total}`;
+      lines.push(r.line);
+    } else {
+      const ok = r.line.total >= ev.save.dc;
+      r.line.detail += ok ? (ev.save.half ? " · made it: half damage" : " · made it: no damage") : " · failed";
+      lines.push(r.line);
+      if (ok) parts = parts.map((x) => ({ ...x, amount: ev.save!.half ? Math.floor(x.amount / 2) : 0 }));
+    }
+  }
+  const has = (list: string[], t: string) => list.some((x) => x.toLowerCase() === t);
+  for (const x of parts) {
+    if (!x.type || !x.amount) continue;
+    if (has(d.defenses.immunities, x.type)) { lines.push(info("Immune", `No ${x.type} damage`)); x.amount = 0; }
+    else if (has(d.defenses.resistances, x.type)) { lines.push(info("Resistant", `${x.type} damage ${x.amount} → ${Math.floor(x.amount / 2)}`)); x.amount = Math.floor(x.amount / 2); }
+    else if (has(d.defenses.vulnerabilities, x.type)) { lines.push(info("Vulnerable", `${x.type} damage ${x.amount} → ${x.amount * 2}`)); x.amount *= 2; }
+  }
+  const n = parts.reduce((a, x) => a + x.amount, 0);
+  if (!n) return { lines: [...lines, info("No damage", "")], apply: (x) => x };
+  const r = takeDamage(p, n, ctx);
+  return { lines: [...lines, ...r.lines], apply: r.apply };
+}
+
 // ------------------------------------------------------------------ page
 
 export default function PlaySheet() {
@@ -144,6 +250,7 @@ export default function PlaySheet() {
 }
 
 type RemoteRow = { id: string; from_name: string; effect: Json };
+type HpRow = { id: string; from_name: string; event: Json };
 
 function useMedia(query: string) {
   const [on, setOn] = useState(() => matchMedia(query).matches);
@@ -198,6 +305,9 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     death: data.play.deathSaves ?? { ok: 0, fail: 0 }, conditions: data.play.conditions ?? [], exhaustion: data.play.exhaustion ?? 0,
     concentration: data.play.concentration, notes: notes ?? notesQ.data ?? "", turn: data.play.turn ?? NEW_TURN, effects, cast: data.play.cast ?? [], form: data.play.form,
   };
+  const monsters = useMonsters(!!p.form);
+  const formMonster = p.form ? monsters.data?.find((m) => m.id === p.form!.monster) : undefined;
+  const fv = formMonster ? creatureView(formMonster, { mode: "wild-shape", d }) : undefined;
   const live = useRef({ remote, notes: p.notes, max: d.hp.max });
   live.current = { remote, notes: p.notes, max: d.hp.max };
 
@@ -271,6 +381,121 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   };
   const setDice = (v: boolean) => { setPhysical(v); localStorage.setItem("sheet:dice", v ? "physical" : "digital"); };
 
+  // spell damage and healing other characters sent here (character_hp_events): the owner's open sheet claims each row
+  // by deleting it (so it lands once), then rolls the save or checks the attack against this AC and applies it
+  const hpQ = useQuery({
+    queryKey: ["hp-events", id], enabled: isOwner && !readOnly, refetchInterval: 60_000,
+    queryFn: async () => ((await supabase.from("character_hp_events").select("id, from_name, event").eq("character_id", id).order("created_at")).data ?? []) as HpRow[],
+  });
+  useEffect(() => {
+    if (!isOwner || readOnly) return;
+    const ch = supabase.channel(`hp:${id}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "character_hp_events" }, () => void qc.invalidateQueries({ queryKey: ["hp-events", id] }))
+      .subscribe();
+    return () => { void supabase.removeChannel(ch); };
+  }, [id, qc, isOwner, readOnly]);
+  const current = useRef({ p, d, fv, dice });
+  current.current = { p, d, fv, dice };
+  const claiming = useRef(false);
+  useEffect(() => {
+    const r = hpQ.data?.[0];
+    if (!r || claiming.current) return;
+    claiming.current = true;
+    void (async () => {
+      const del = await supabase.from("character_hp_events").delete().eq("id", r.id).select("id");
+      if (del.data?.length) {
+        const { p: cp, d: cd, fv: cfv, dice: cdice } = current.current;
+        const ev = r.event as unknown as HpEvent;
+        const out = hpOutcome(ev, cp, { d: cd, fv: cfv, dice: cdice });
+        setP(out.apply);
+        cdice.toast(`${ev.spell} from ${r.from_name}`, out.lines);
+      }
+      qc.setQueryData<HpRow[]>(["hp-events", id], (rows) => rows?.filter((x) => x.id !== r.id));
+      claiming.current = false;
+    })();
+  }, [hpQ.data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The slot level each spell was last cast at, so "Roll again" (Spiritual Weapon's bonus action, Moonbeam's turns) matches it. */
+  const castAt = useRef<Record<string, number>>({});
+  /**
+   * Roll a spell's damage or healing (spell-damage data) and deal it out: yourself here, party members through their own
+   * sheets, enemies as a note for the DM. One roll covers every target (PHB p. 196); darts and rays go to a single target.
+   */
+  const spellHp = (sid: string, level: number, c: Derived["casters"][number], targets: Target[], lines: Line[], atk?: { line: Line; nat?: number }): ((x: Proto) => Proto) => {
+    const s = content.spells.get(sid)!, sd = content.spellDamage.get(sid)!;
+    const roll = spellRoll(sd, s.level, level, d.level, d.abilities[c.ability].mod);
+    const healing = sd.kind === "healing" && !sd.multiplier;
+    const what = sd.kind === "healing" ? (sd.multiplier ? "Damage to you" : "Healing") : "Damage";
+    const show = (crit: boolean) => roll.parts.map((x) => `${crit ? doubleDice(x.expr) : x.expr}${x.type ? ` ${x.type}` : ""}`).join(" + ");
+    const save = sd.save && { ability: sd.save.ability, dc: c.dc, half: sd.save.half };
+    const saveText = save ? ` · DC ${save.dc} ${ABILITY_NAMES[save.ability]} save${save.half ? " for half" : " or none"}` : "";
+    const real = targets.filter((t) => t.kind !== "none");
+    if (sd.full) {
+      const ev: HpEvent = { kind: "healing", spell: s.name, parts: [{ amount: 0 }], full: true };
+      return deal(ev, real, lines, "all hit points");
+    }
+    if (dice.physical) {
+      lines.push({ label: what, detail: `${roll.count > 1 ? `${roll.count} × ` : ""}${show(false)}`, note: `${sd.attack && sd.kind === "damage" ? `On a critical hit: ${show(true)}. ` : ""}Each target enters the total on their own sheet${saveText}` });
+      return (x) => x;
+    }
+    // one roll per dart or ray; each ray after the first gets its own attack roll
+    const events: HpEvent[] = [];
+    for (let i = 0; i < roll.count; i++) {
+      const a = sd.attack ? (i === 0 ? atk : dice.d20(`Spell attack ${i + 1}`, c.attack, "attack")) : undefined;
+      if (a && i > 0) lines.push(a.line);
+      const crit = sd.kind === "damage" && a?.nat === 20;
+      const rolled = roll.parts.map((x) => ({ ...rollDamage(x.expr, crit), type: x.type }));
+      lines.push({ label: `${what}${roll.count > 1 ? ` ${i + 1}` : ""}${crit ? " (critical: dice doubled)" : ""}`, total: rolled.reduce((n, x) => n + x.total, 0), detail: rolled.map((x) => `${x.detail}${x.type ? ` ${x.type}` : ""}`).join(" + ") });
+      events.push({ kind: sd.kind, spell: s.name, parts: rolled.map((x) => ({ amount: x.total, type: x.type })), save, attack: a?.line.total !== undefined ? { total: a.line.total, crit } : undefined });
+    }
+    if (sd.note) lines.push(info("Note", sd.note));
+    if (sd.multiplier) {
+      // Life Transference: you take the damage, the target heals a multiple of it
+      const taken = sumParts(events[0]!);
+      const self = hpOutcome({ kind: "damage", spell: s.name, parts: events[0]!.parts }, p, { d, fv, dice });
+      lines.push(...self.lines);
+      const next = deal({ kind: "healing", spell: s.name, parts: [{ amount: taken * sd.multiplier }] }, real.filter((t) => t.kind !== "self"), lines, `${taken * sd.multiplier} healing`);
+      return (x) => next(self.apply(x));
+    }
+    if (events.length > 1 && real.length > 1) {
+      lines.push(info("Several targets", `Split the ${roll.count} rolls between them: each enters what hits them on their own sheet`));
+      return (x) => x;
+    }
+    if (events.length > 1 && real.length === 1 && real[0]!.kind === "self") {
+      // darts or rays at yourself: one combined change (each one computed from the same hit points would overwrite the last)
+      const ac = fv ? fv.ac : d.ac.value;
+      const hits = events.filter((e) => !e.attack || e.attack.crit || e.attack.total >= ac);
+      if (hits.length < events.length) lines.push(info("Missed", `${events.length - hits.length} of ${events.length} against your AC ${ac}`));
+      if (!hits.length) return (x) => x;
+      events.splice(0, events.length, { ...hits[0]!, attack: undefined, parts: hits.flatMap((e) => e.parts) });
+    }
+    let next = (x: Proto) => x;
+    for (const ev of events) {
+      const total = sumParts(ev);
+      const step = deal(ev, real, lines, `${total}${healing ? " healing" : " damage"}${ev.attack ? ` if attack ${ev.attack.total} hits` : ""}${saveText}`);
+      const prev = next; next = (x) => step(prev(x));
+    }
+    return next;
+  };
+  /** Send one roll to each target. */
+  const deal = (ev: HpEvent, targets: Target[], lines: Line[], summary: string): ((x: Proto) => Proto) => {
+    let next = (x: Proto) => x;
+    const allies = targets.flatMap((t) => (t.kind === "ally" ? [t] : []));
+    if (allies.length) {
+      void supabase.from("character_hp_events").insert(allies.map((t) => ({ character_id: t.id, campaign_id: campaignId, from_character_id: id, from_name: name, event: ev as unknown as NonNullable<Json> })))
+        .then(({ error }) => { if (error) toast(`${ev.spell} not delivered`, [info("Couldn't reach their sheet", error.message)]); });
+    }
+    for (const t of targets) {
+      if (t.kind === "self") {
+        const r = hpOutcome(ev, p, { d, fv, dice });
+        lines.push(info("You", ""), ...r.lines);
+        next = r.apply;
+      } else if (t.kind === "ally") lines.push(info(t.name, `${ev.kind === "healing" ? "Healing" : ev.save ? "Their save is rolled" : ev.attack ? "Checked against their AC" : "Damage"} on their sheet`));
+      else if (t.kind === "enemy") lines.push(info("An enemy", `${summary} · your DM applies it`));
+    }
+    return next;
+  };
+
   /** Put an effect on the chosen targets: yourself (applied here), party members or enemies (recorded under Buffs). */
   const applyTo = (fx: Omit<ActiveEffect, "uid" | "from">, targets: Target[], lines: Line[], extra?: { hpGain?: number; tempHp?: string }) => {
     const sum = summarize(fx);
@@ -320,10 +545,13 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       setPlay((pl) => { const u = [...pl.slotsUsed]; u[i] = (u[i] ?? 0) + 1; return { ...pl, slotsUsed: u }; });
       lines.push(info(`${ordinal(i + 1)}-level slot${i + 1 > s.level ? ` (upcast from ${ordinal(s.level)})` : ""}`, `${d.slots[i]! - (data.play.slotsUsed[i] ?? 0) - 1}/${d.slots[i]} left`));
     } else lines.push(info("Cantrip", "No slot needed"));
-    if (/\bspell attack\b/i.test(s.text)) lines.push(dice.d20("Spell attack", c.attack, "attack").line);
+    const sd = content.spellDamage.get(sid);
+    const atk = /\bspell attack\b/i.test(s.text) ? dice.d20("Spell attack", c.attack, "attack") : undefined;
+    if (atk) lines.push(atk.line);
     const save = /\b(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throw/.exec(s.text);
     if (save) lines.push(info("Saving throw", `Targets make a ${save[1]} save against DC ${c.dc}`));
-    if (/\d+d\d+/.test(s.text) && !fx?.tempHp) lines.push(info("Dice", "Damage or healing dice are listed in the spell"));
+    if (/\d+d\d+/.test(s.text) && !fx?.tempHp && !sd) lines.push(info("Dice", "Damage or healing dice are listed in the spell"));
+    castAt.current[sid] = level;
     const conc = s.duration.kind === "timed" && s.duration.concentration;
     if (conc) lines.push(info("Concentration", p.concentration && p.concentration !== s.name ? `Started · ${p.concentration} ends` : "Started"));
     let next = (x: Proto) => x;
@@ -339,6 +567,10 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       const others = names.filter((n) => n !== "you");
       if (others.length && conc) next = (x) => ({ ...x, cast: [...x.cast, { uid: newUid(), name: s.name, targets: others, summary: "", concentration: true }] });
     }
+    if (sd?.when === "later") {
+      const r = spellRoll(sd, s.level, level, d.level, d.abilities[c.ability].mod);
+      lines.push(info(sd.kind === "healing" ? "Healing later" : "Damage later", `${r.count > 1 ? `${r.count} × ` : ""}${r.parts.map((x) => `${x.expr}${x.type ? ` ${x.type}` : ""}`).join(" + ")} · press Roll on the spell when it happens`));
+    } else if (sd) { const hp = spellHp(sid, level, c, targets, lines, atk); const prev = next; next = (x) => hp(prev(x)); }
     setP((x) => { const y = conc ? { ...dropConc(x), concentration: s.name } : x; return next(y); });
     dice.toast(`Cast ${s.name}`, lines);
   };
@@ -348,8 +580,20 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     const s = content.spells.get(sid); if (!s) return;
     const fx = content.spellEffects.get(sid);
     if (fx?.target === "self") return performCast(sid, slot, c, [{ kind: "self" }]);
-    if (!fx && s.range.kind === "self") return performCast(sid, slot, c, [{ kind: "none" }]);
+    if (!fx && s.range.kind === "self" && !content.spellDamage.has(sid)) return performCast(sid, slot, c, [{ kind: "none" }]);
     setAsking({ title: `Cast ${s.name}`, hint: fx ? summarize(fx) || fx.note : undefined, confirm: (t) => performCast(sid, slot, c, t) });
+  };
+  /** Roll a spell's damage or healing again without a slot: a later hit, a new turn in the area, a bonus-action attack. */
+  const rollAgain = (sid: string, c: Derived["casters"][number]) => {
+    const s = content.spells.get(sid), sd = content.spellDamage.get(sid); if (!s || !sd) return;
+    const level = castAt.current[sid] ?? s.level;
+    setAsking({ title: `Roll ${s.name}${s.level ? ` (${ordinal(level)} level)` : ""}`, hint: sd.kind === "healing" ? "Who regains hit points?" : "Who takes the damage?", confirm: (t) => {
+      const lines: Line[] = [];
+      const atk = sd.attack ? dice.d20("Spell attack", c.attack, "attack") : undefined;
+      if (atk) lines.push(atk.line);
+      setP(spellHp(sid, level, c, t, lines, atk));
+      dice.toast(s.name, lines);
+    } });
   };
   const applyCustom = (fx: Omit<ActiveEffect, "uid" | "from">) =>
     setAsking({ title: `Apply ${fx.name}`, hint: summarize(fx), confirm: (t) => { const lines: Line[] = []; const next = applyTo(fx, t, lines); setP(next); dice.toast(fx.name, lines); } });
@@ -371,7 +615,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   useEffect(() => { localStorage.setItem("sheet:panels", JSON.stringify(slots)); }, [slots]);
   const [phonePanel, setPhonePanel] = useState<PanelId | "more" | null>(null);
 
-  const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} d={d} base={base} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} cast={startCast} applyCustom={applyCustom} receive={receive} />;
+  const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} d={d} base={base} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} cast={startCast} rollAgain={rollAgain} applyCustom={applyCustom} receive={receive} />;
   const picker = (value: string, onChange: (v: string) => void, allowNone: boolean) => (
     <Select aria-label="Panel" className="py-1.5 text-sm font-medium" value={value} onChange={(e) => onChange(e.target.value)}>
       {allowNone && <option value="">— no second panel —</option>}
@@ -388,7 +632,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
 
       <div className={`grid items-start gap-4 ${desktop && slots[1] ? "grid-cols-[minmax(0,1fr)_24rem_24rem]" : tablet ? "grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]" : ""}`}>
         <div className="min-w-0 space-y-4">
-          <Header name={name} d={d} base={base} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} xpRule={xpRule} edit={edit} />
+          <Header name={name} d={d} base={base} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} xpRule={xpRule} edit={edit} fv={fv} />
           <Rolling physical={physical} setPhysical={setDice} mode={mode} setMode={setMode} />
           {p.form && <FormCard d={d} p={p} setP={setP} dice={dice} />}
           <TurnCard d={d} p={p} setP={setP} dice={dice} />
@@ -457,63 +701,18 @@ function DiceMark({ p, kind }: { p: Proto; kind: RollKind }) {
   return <span className="ml-1 text-[0.7rem] font-medium text-sky-600 dark:text-sky-400" title={fx.map((e) => e.name).join(", ")}>{fx.map((e) => `${e.dice!.sign > 0 ? "+" : "−"}${e.dice!.die.replace(/^1d/, "d")}`).join(" ")}</span>;
 }
 
-function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule, edit }: { name: string; d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay; openBuffs: () => void; xpRule: boolean; edit: Edit }) {
+function Header({ name, d, base, data, p, setP, dice, setPlay, openBuffs, xpRule, edit, fv }: { name: string; d: Derived; base: Derived; data: CharacterData; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay; openBuffs: () => void; xpRule: boolean; edit: Edit; fv?: CreatureView }) {
   const [amt, setAmt] = useState("");
   const n = Math.max(0, Math.floor(Number(amt) || 0));
-  const monsters = useMonsters(!!p.form);
-  const formMonster = p.form ? monsters.data?.find((m) => m.id === p.form!.monster) : undefined;
-  const fv = formMonster ? creatureView(formMonster, { mode: "wild-shape", d }) : undefined;
   const damage = () => {
     if (!n) return;
-    const fromTemp = Math.min(p.temp, n);
-    let rest = n - fromTemp;
-    const lines: Line[] = [];
-    // Wild Shape (PHB p. 67): the beast's hit points go first; at 0 you revert and the excess carries over
-    let form = p.form;
-    if (form && fv) {
-      const toForm = Math.min(form.hp, rest);
-      const left = form.hp - toForm;
-      rest -= toForm;
-      lines.push(info(`${fv.name} form`, `${toForm} damage · ${left}/${fv.hpMax} HP left`));
-      if (left === 0) { lines.push(info("You revert", rest ? `${rest} damage carries over to your normal form` : "Back in your normal form")); form = undefined; }
-      else form = { ...form, hp: left };
-      if (!rest) {
-        const r = p.concentration ? dice.d20(`Concentration save (DC ${Math.max(10, Math.floor(n / 2))})`, (fv.abilities.con.save), "save") : undefined;
-        let endConc = false;
-        if (r) { if (r.line.total !== undefined) { endConc = r.line.total < Math.max(10, Math.floor(n / 2)); r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; } lines.push(r.line); }
-        setP((x) => { const y = { ...x, temp: x.temp - fromTemp, form }; return endConc ? dropConc(y) : y; });
-        dice.toast("Damage", lines);
-        setAmt("");
-        return;
-      }
-    }
-    const hp = Math.max(0, p.hp - rest), overflow = rest - p.hp;
-    lines.push(info("Damage taken", `${n}${fromTemp ? ` (${fromTemp} from temporary HP)` : ""} · ${hp}/${d.hp.max} HP left`));
-    let endConc = false;
-    if (p.hp > 0 && hp === 0 && overflow >= d.hp.max) lines.push(info("Instant death", `${overflow} damage left over is at least your hit point maximum`));
-    else if (p.hp > 0 && hp === 0) lines.push(info("Down", "You fall unconscious and start making death saves"));
-    else if (p.hp === 0) lines.push(info("Death save failed", "Damage at 0 hit points counts as a failure"));
-    if (p.concentration && hp > 0) {
-      const dc = Math.max(10, Math.floor(n / 2));
-      const r = dice.d20(`Concentration save (DC ${dc})`, d.abilities.con.save, "save");
-      if (r.line.total !== undefined) { endConc = r.line.total < dc; r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; }
-      lines.push(r.line);
-    }
-    setP((x) => { const y = { ...x, form: hp === 0 ? undefined : form, temp: x.temp - fromTemp, hp, death: x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death }; return endConc || (hp === 0 && x.concentration) ? dropConc(y) : y; });
-    dice.toast("Damage", lines);
-    setAmt("");
+    const r = takeDamage(p, n, { d, fv, dice });
+    setP(r.apply); dice.toast("Damage", r.lines); setAmt("");
   };
   const heal = () => {
     if (!n) return;
-    if (p.form && fv) {
-      setP((x) => (x.form ? { ...x, form: { ...x.form, hp: Math.min(fv.hpMax, x.form.hp + n) } } : x));
-      dice.toast("Healing", [info(`${fv.name} form healed`, `${n} · ${Math.min(fv.hpMax, p.form.hp + n)}/${fv.hpMax} HP`)]);
-      setAmt("");
-      return;
-    }
-    setP((x) => ({ ...x, hp: Math.min(d.hp.max, x.hp + n), death: { ok: 0, fail: 0 } }));
-    dice.toast("Healing", [info("Healed", `${n} · ${Math.min(d.hp.max, p.hp + n)}/${d.hp.max} HP`)]);
-    setAmt("");
+    const r = takeHealing(p, n, { d, fv, dice });
+    setP(r.apply); dice.toast("Healing", r.lines); setAmt("");
   };
   const temp = () => {
     if (!n) return;
@@ -1147,9 +1346,9 @@ function ShortRest({ d, p, setP, done, cancel, dice }: { d: Derived; p: Proto; s
 
 // ------------------------------------------------------------------ panels
 
-function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, cast, applyCustom, receive }: {
+function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, cast, rollAgain, applyCustom, receive }: {
   k: PanelId; d: Derived; base: Derived; data: CharacterData; content: Content; edit: { set: (fn: (c: CharacterData) => CharacterData) => void }; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay;
-  cast: (sid: string, slot: string, c: Derived["casters"][number]) => void; applyCustom: (fx: Omit<ActiveEffect, "uid" | "from">) => void; receive: (fx: Omit<ActiveEffect, "uid">) => void;
+  cast: (sid: string, slot: string, c: Derived["casters"][number]) => void; rollAgain: (sid: string, c: Derived["casters"][number]) => void; applyCustom: (fx: Omit<ActiveEffect, "uid" | "from">) => void; receive: (fx: Omit<ActiveEffect, "uid">) => void;
 }) {
   const list = (cat: string, ids: string[]) => ids.map((id) => profName(cat, id, content)).sort().join(", ") || "–";
   switch (k) {
@@ -1168,7 +1367,7 @@ function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, ca
         </ul>
       </Card>
     );
-    case "spells": return <SpellsPanel d={d} base={base} data={data} content={content} p={p} cast={cast} dice={dice} />;
+    case "spells": return <SpellsPanel d={d} base={base} data={data} content={content} p={p} cast={cast} rollAgain={rollAgain} dice={dice} />;
     case "buffs": return <BuffsPanel p={p} setP={setP} content={content} dice={dice} applyCustom={applyCustom} receive={receive} />;
     case "backpack": return (
       <div className="space-y-2">
@@ -1251,7 +1450,7 @@ function FeaturesPanel({ d }: { d: Derived }) {
   );
 }
 
-function SpellsPanel({ d, base, data, content, p, cast, dice }: { d: Derived; base: Derived; data: CharacterData; content: Content; p: Proto; cast: (sid: string, slot: string, c: Derived["casters"][number]) => void; dice: Dice }) {
+function SpellsPanel({ d, base, data, content, p, cast, rollAgain, dice }: { d: Derived; base: Derived; data: CharacterData; content: Content; p: Proto; cast: (sid: string, slot: string, c: Derived["casters"][number]) => void; rollAgain: (sid: string, c: Derived["casters"][number]) => void; dice: Dice }) {
   const free = (lvl: number) => d.slots.map((n, i) => ({ level: i + 1, left: n - (data.play.slotsUsed[i] ?? 0) })).filter((s) => s.level >= lvl && s.left > 0);
   const pactOk = (lvl: number) => !!d.pact && d.pact.level >= lvl && data.play.pactUsed < d.pact.slots;
   return (
@@ -1283,6 +1482,7 @@ function SpellsPanel({ d, base, data, content, p, cast, dice }: { d: Derived; ba
                             {s.duration.kind === "timed" && s.duration.concentration && <Badge>C</Badge>}
                             {s.ritual && <Badge>R</Badge>}
                             {content.spellEffects.has(sid) && <span className="text-[0.7rem] font-medium text-sky-600 dark:text-sky-400" title="Applies its effect automatically">buff</span>}
+                            {content.spellDamage.has(sid) && <span className="text-[0.7rem] font-medium text-rose-600 dark:text-rose-400" title="Rolls and applies its dice">{content.spellDamage.get(sid)!.kind === "healing" ? "heal" : "dmg"}</span>}
                           </span>
                         }>
                           {lvl > 0 && (
@@ -1294,6 +1494,9 @@ function SpellsPanel({ d, base, data, content, p, cast, dice }: { d: Derived; ba
                             </div>
                           )}
                           {lvl === 0 && <Button variant="secondary" className="mb-2 px-2 py-0.5 text-xs" onClick={() => cast(sid, "free", c)}>Cast</Button>}
+                          {content.spellDamage.has(sid) && (lvl > 0 || content.spellDamage.get(sid)!.when === "later") && (
+                            <Button variant="ghost" className="mb-2 ml-1 px-2 py-0.5 text-xs" onClick={() => rollAgain(sid, c)}>Roll {content.spellDamage.get(sid)!.kind === "healing" ? "healing" : "damage"} (no slot)</Button>
+                          )}
                           <SpellCard spell={s} />
                         </Disclosure>
                       );
