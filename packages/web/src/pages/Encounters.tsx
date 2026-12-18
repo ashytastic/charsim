@@ -4,16 +4,16 @@
  * the DMG tables (pp. 136–139), and rewards pushed into the characters' sheets (plus XP in XP campaigns).
  */
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ABILITIES, CHOICES, TIERS, TIER_NAMES, applyRewards, crText, emptyCharacter, emptyCoins, evaluate, generate, magicItemView,
+  ABILITIES, CHOICES, areaGroups, rollAdventureTable, TIERS, TIER_NAMES, applyRewards, crText, emptyCharacter, emptyCoins, evaluate, generate, magicItemView,
   magicStrength, normalizeCharacter, partyBudget, rerollGroup, rollHoard, rollIndividual, signed, splitCoins, targetTier, tidyCoins, titleCase,
   type CharacterData, type Choice, type Coins, type Content, type Group, type InventoryItem, type PartyMember, type RewardItem, type Rewards,
 } from "@dnd/engine";
-import { ENVIRONMENTS, type Monster } from "@dnd/schema";
+import { ADVENTURE_BOOKS, ENVIRONMENTS, type Adventure, type Monster } from "@dnd/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
-import { useCampaignContent, useMonsters, useTables } from "../lib/content";
+import { useAdventures, useCampaignContent, useMonsters, useTables } from "../lib/content";
 import { supabase, must } from "../lib/supabase";
 import type { Json } from "../lib/database.types";
 import { AddItemDialog } from "../components/AddItem";
@@ -50,6 +50,8 @@ export default function Encounters() {
   const { content, settings } = useCampaignContent(campaign.data);
   const monsters = useMonsters();
   const tables = useTables();
+  const adventures = useAdventures();
+  const navigate = useNavigate();
   const characters = useQuery({
     queryKey: ["characters", id],
     queryFn: async () => must(await supabase.from("characters").select("id, owner_id, name, archived_at, updated_at, data").eq("campaign_id", id).order("name")),
@@ -65,7 +67,7 @@ export default function Encounters() {
 
   const live = useMemo(() => (characters.data ?? []).filter((c) => !c.archived_at).map((c) => ({ ...c, ch: normalizeCharacter(c.data) })).filter((c) => c.ch.complete), [characters.data]);
 
-  if (campaign.isLoading || profile.isLoading || mine.isLoading || characters.isLoading || saved.isLoading || monsters.isLoading || tables.isLoading || !content) return <Spinner />;
+  if (campaign.isLoading || profile.isLoading || mine.isLoading || characters.isLoading || saved.isLoading || monsters.isLoading || tables.isLoading || adventures.isLoading || !content) return <Spinner />;
   if (!campaign.data) return <ErrorText error={campaign.error ?? "Campaign not found"} />;
   const canEdit = !!profile.data?.is_admin || mine.data?.find((m) => m.campaign.id === id)?.role === "dm";
   if (!canEdit) return <Card><p className="text-sm">Only the DM or admin can build encounters.</p></Card>;
@@ -95,6 +97,20 @@ export default function Encounters() {
     if (cur?.id === eid) setCur(null);
     void qc.invalidateQueries({ queryKey: ["encounters", id] });
   };
+  /** An adventure encounter: into the editor, or saved and straight into the combat tracker. */
+  const fromAdventure = async (name: string, groups: Group[], notes: string, run: boolean) => {
+    if (dirty && !confirm("Discard unsaved changes to this encounter?")) return;
+    const next: Editing = { name, data: { ...newEncounter(live.map((c) => c.id)).data, groups, notes } };
+    if (!run) { setCur(next); setDirty(true); return; }
+    setBusy(true); setError(null);
+    const res = await supabase.from("encounters").insert({ campaign_id: id, name, data: next.data as unknown as NonNullable<Json> }).select("id").single();
+    setBusy(false);
+    if (res.error) return setError(res.error.message);
+    await qc.invalidateQueries({ queryKey: ["encounters", id] });
+    void navigate(`/campaign/${id}/combat/${res.data.id}`);
+  };
+  const adventure = adventures.data?.find((a) => a.id === settings.adventure);
+
   const open = (row: { id: string; name: string; data: Json }) => {
     if (dirty && !confirm("Discard unsaved changes to this encounter?")) return;
     const d = row.data as unknown as EncounterData;
@@ -122,6 +138,8 @@ export default function Encounters() {
               ))}
             </ul>
           )}
+          {adventure && <AdventurePanel adventure={adventure} monsters={monsters.data!} busy={busy} onPick={(n, g, notes, run) => void fromAdventure(n, g, notes, run)} />}
+          {!adventure && <p className="mt-3 border-t border-line pt-2 text-xs text-muted">Playing a published adventure? Pick it in the <Link to={`/campaign/${id}/settings`} className="text-accent hover:underline">campaign settings</Link> to load its encounters here.</p>}
         </Card>
 
         {!cur ? <Card><p className="text-sm text-muted">Pick a saved encounter or start a new one.</p></Card> : (
@@ -156,7 +174,8 @@ function Editor({ cur, set, setData, content, monsters, tables, live, xpMode, sa
   });
   const tier = targetTier(e.choice, e.death);
   const budget = party.length ? partyBudget(tables, party, tier, e.wornDown, e.override) : undefined;
-  const pool = monsters.filter((m) => !e.environment || m.environments.includes(e.environment as never));
+  // adventure-only stat blocks (Nezznar, Redbrand ruffians) are for their own adventure, not the random generator
+  const pool = monsters.filter((m) => !ADVENTURE_BOOKS.includes(m.source.book) && (!e.environment || m.environments.includes(e.environment as never)));
   const ev = budget ? evaluate(tables, e.groups, byId, party.length, budget.adjusted) : undefined;
   const opts = budget ? { pool, tables, party, budget, death: e.death } : undefined;
   const nameOf = (r: { id: string; variant?: string; detail?: string }) => {
@@ -375,6 +394,65 @@ function Editor({ cur, set, setData, content, monsters, tables, live, xpMode, sa
       {adding && (
         <AddItemDialog content={content} data={emptyCharacter()} close={() => setAdding(false)}
           add={(entries) => setRewards({ items: [...e.rewards.items, ...entries.map((x) => rewardFrom(content, x))] })} />
+      )}
+    </div>
+  );
+}
+
+/** A published adventure's keyed encounters (by location) and random encounter tables. */
+function AdventurePanel({ adventure, monsters, busy, onPick }: {
+  adventure: Adventure; monsters: Monster[]; busy: boolean; onPick: (name: string, groups: Group[], notes: string, run: boolean) => void;
+}) {
+  const [loc, setLoc] = useState(adventure.locations[0]!.id);
+  const [rolled, setRolled] = useState<string | null>(null);
+  const location = adventure.locations.find((l) => l.id === loc) ?? adventure.locations[0]!;
+  const nameOf = (mid: string) => monsters.find((m) => m.id === mid)?.name ?? mid;
+  const who = (gs: Group[]) => gs.map((g) => g.name ? `${g.name} (${nameOf(g.monster).toLowerCase()}${g.hp ? `, ${g.hp} HP` : ""})` : `${g.count} × ${nameOf(g.monster)}`).join(", ");
+  const parts = [...new Set(adventure.locations.map((l) => l.part))];
+  return (
+    <div className="mt-3 space-y-2 border-t border-line pt-2">
+      <p className="text-sm font-semibold">{adventure.name}</p>
+      <Select aria-label="Adventure location" value={location.id} onChange={(ev) => setLoc(ev.target.value)}>
+        {parts.map((p) => (
+          <optgroup key={p} label={p}>
+            {adventure.locations.filter((l) => l.part === p).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </optgroup>
+        ))}
+      </Select>
+      <ul className="space-y-1.5 text-sm">
+        {location.areas.map((a, i) => {
+          const groups = areaGroups(a.groups);
+          const title = `${location.name}: ${a.key ? `${a.key}. ` : ""}${a.name}`;
+          const notes = `${adventure.name}, p. ${a.page}.${a.note ? ` ${a.note}` : ""}`;
+          return (
+            <li key={i} className="rounded border border-line p-1.5">
+              <div className="flex items-start gap-1">
+                <span className="min-w-0 flex-1"><span className="font-medium">{a.key ? `${a.key}. ` : ""}{a.name}</span> <span className="text-xs text-subtle">p. {a.page}</span></span>
+                <Button variant="ghost" className="px-1.5 py-0 text-xs" disabled={busy} aria-label={`Load ${a.name}`} onClick={() => onPick(title, groups, notes, false)}>Load</Button>
+                <Button variant="secondary" className="px-1.5 py-0 text-xs" disabled={busy} aria-label={`Run ${a.name}`} onClick={() => onPick(title, groups, notes, true)}>Run</Button>
+              </div>
+              <p className="text-xs text-muted">{who(groups)}</p>
+              {a.note && <p className="text-xs text-subtle">{a.note}</p>}
+            </li>
+          );
+        })}
+      </ul>
+      {adventure.tables.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-wide text-subtle">Random encounters</p>
+          {adventure.tables.map((t) => (
+            <div key={t.id} className="flex items-center gap-1 text-sm">
+              <span className="min-w-0 flex-1 truncate" title={t.note}>{t.name}</span>
+              <Button variant="secondary" className="px-1.5 py-0 text-xs" disabled={busy} aria-label={`Roll ${t.name}`} onClick={() => {
+                const r = rollAdventureTable(t);
+                const groups = [{ monster: r.row.monster, count: r.count }];
+                setRolled(`${t.die} ${r.roll}: ${r.count} × ${nameOf(r.row.monster)}`);
+                onPick(`${t.name}: ${r.count} × ${nameOf(r.row.monster)}`, groups, `${adventure.name}, p. ${t.page}. Rolled ${r.roll} on ${t.die}: ${r.row.label}.`, false);
+              }}>Roll</Button>
+            </div>
+          ))}
+          {rolled && <p className="text-xs text-muted">Last roll: {rolled}</p>}
+        </div>
       )}
     </div>
   );

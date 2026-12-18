@@ -20,6 +20,8 @@ export type CampaignSettings = {
   startingLevel: number;
   startingEquipment: "packages" | "gold" | "either";
   hpMethod: HpMethod;
+  /** The published adventure being played (an adventures id, e.g. "lost-mine-of-phandelver"): its encounters and maps. */
+  adventure?: string;
 };
 
 export const DEFAULT_SETTINGS: CampaignSettings = {

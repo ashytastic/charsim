@@ -2,7 +2,7 @@
  * Encounter building (DMG pp. 81–85) and treasure (DMG pp. 133–139).
  * The DMG tables come from the content (`tables` collection), never from this file.
  */
-import type { Monster, RollTable } from "@dnd/schema";
+import type { AdventureGroup, AdventureTable, Monster, RollTable } from "@dnd/schema";
 import type { CharacterData, Coins, InventoryItem } from "./character.ts";
 import { magicItemView, type Content } from "./content.ts";
 import { newUid } from "./equipment.ts";
@@ -99,7 +99,8 @@ export function partyBudget(tables: RollTable[], party: PartyMember[], tier: Tie
   return { tier, printed, adjusted, magicFactor, wornDown, low, high };
 }
 
-export type Group = { monster: string; count: number };
+/** Monsters of one kind; adventure encounters may give the one creature a printed name and hit points. */
+export type Group = { monster: string; count: number; name?: string; hp?: number };
 export type Evaluation = {
   raw: number; counted: number; multiplier: number; adjusted: number;
   rating: Tier | "trivial";
@@ -348,3 +349,13 @@ export function applyRewards(ch: CharacterData, r: { coins?: Coins; items?: Rewa
   }));
   return { ...ch, coins, inventory: [...ch.inventory, ...added], xp: (ch.xp ?? 0) + (r.xp ?? 0) };
 }
+
+/** One roll on an adventure's random encounter table: the row and how many of its monster turn up. */
+export function rollAdventureTable(t: AdventureTable, rng: Rng = Math.random): { roll: number; row: AdventureTable["rows"][number]; count: number } {
+  const roll = 1 + Math.floor(rng() * dieSides(t.die));
+  const row = rowFor(t.rows, roll);
+  return { roll, row, count: Math.max(1, rollDice(row.dice, rng)) };
+}
+
+/** An adventure area's monsters as encounter groups (printed names and hit points kept). */
+export const areaGroups = (groups: AdventureGroup[]): Group[] => groups.map((g) => ({ monster: g.monster, count: g.count, ...(g.name ? { name: g.name } : {}), ...(g.hp ? { hp: g.hp } : {}) }));

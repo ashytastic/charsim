@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BUILDER_COLLECTIONS, Content, normalizeSettings, type CampaignSettings, type ContentRow } from "@dnd/engine";
-import type { Monster, RollTable } from "@dnd/schema";
+import type { Adventure, Monster, RollTable } from "@dnd/schema";
 import { supabase } from "./supabase";
 
 const PAGE = 1000;
@@ -84,5 +84,7 @@ function useCollection<T>(collection: string, enabled: boolean) {
 
 /** Monster Manual stat blocks (Wild Shape forms, companions, encounters). */
 export const useMonsters = (enabled = true) => useCollection<Monster>("monsters", enabled);
+/** Published adventures: keyed encounters, random tables, maps. */
+export const useAdventures = (enabled = true) => useCollection<Adventure>("adventures", enabled);
 /** DMG tables: encounter thresholds and multipliers, treasure. */
 export const useTables = (enabled = true) => useCollection<RollTable>("tables", enabled);

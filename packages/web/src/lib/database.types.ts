@@ -9,7 +9,27 @@ export type Database = {
   }
   "public": {
           Tables: {
-            "campaign_members": {
+            "campaign_maps": {
+                  Row: {
+                    "bucket": string,"campaign_id": string,"created_at": string,"created_by": string,"fog": boolean,"height": number,"id": string,"image": string,"name": string,"revealed": NonNullable<Json>,"shared": boolean,"updated_at": string,"width": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bucket": string,"campaign_id": string,"created_at"?: string,"created_by"?: string,"fog"?: boolean,"height": number,"id"?: string,"image": string,"name": string,"revealed"?: NonNullable<Json>,"shared"?: boolean,"updated_at"?: string,"width": number
+                  }
+                  Update: {
+                    "bucket"?: string,"campaign_id"?: string,"created_at"?: string,"created_by"?: string,"fog"?: boolean,"height"?: number,"id"?: string,"image"?: string,"name"?: string,"revealed"?: NonNullable<Json>,"shared"?: boolean,"updated_at"?: string,"width"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "campaign_maps_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: false
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"campaign_members": {
                   Row: {
                     "campaign_id": string,"joined_at": string,"revoked_at": string | null,"role": Database["public"]['Enums']["campaign_role"],"user_id": string
                   }

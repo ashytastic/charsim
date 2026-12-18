@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS } from "./settings.ts";
 import { emptyCharacter } from "./character.ts";
 import { hasContent, loadRows } from "./load-test-content.ts";
 import {
-  applyRewards, evaluate, generate, levelThresholds, magicStrength, multiplierFor, partyBudget, rerollGroup, rollHoard, rollIndividual,
+  applyRewards, areaGroups, evaluate, generate, levelThresholds, magicStrength, multiplierFor, partyBudget, rerollGroup, rollAdventureTable, rollHoard, rollIndividual,
   splitCoins, targetTier, tidyCoins, type PartyMember,
 } from "./encounters.ts";
 import { merge3 } from "./merge.ts";
@@ -116,5 +116,22 @@ describe.skipIf(!hasContent)("encounters (DMG pp. 82–83) and treasure (pp. 136
     expect(ch.coins.gp).toBe(12);
     expect(ch.xp).toBe(250);
     expect(ch.inventory.map((i) => [i.magic, i.variant, i.item, i.name, i.qty])).toEqual([["weapon-plus", "weapon-plus-1", "longsword", undefined, 1], [undefined, undefined, undefined, "Azurite (10 gp gemstone)", 2]]);
+  });
+});
+
+describe("adventure encounters", () => {
+  const table = {
+    id: "t", name: "T", page: 1, die: "d12",
+    rows: [{ min: 1, max: 2, monster: "stirge", dice: "1d8+2", label: "Stirges" }, { min: 3, max: 12, monster: "owlbear", dice: "1", label: "Owlbear" }],
+  };
+  it("rolls a row and its number of monsters", () => {
+    const low = rollAdventureTable(table, () => 0);
+    expect([low.roll, low.row.monster, low.count]).toEqual([1, "stirge", 3]);
+    const high = rollAdventureTable(table, () => 0.99);
+    expect([high.roll, high.row.monster, high.count]).toEqual([12, "owlbear", 1]);
+  });
+  it("keeps printed names and hit points", () => {
+    expect(areaGroups([{ monster: "goblin", count: 1, name: "Yeemik", hp: 12 }, { monster: "goblin", count: 5 }]))
+      .toEqual([{ monster: "goblin", count: 1, name: "Yeemik", hp: 12 }, { monster: "goblin", count: 5 }]);
   });
 });

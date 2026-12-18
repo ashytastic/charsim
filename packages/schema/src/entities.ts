@@ -567,3 +567,64 @@ export const NameList = Base.extend({
   alwaysNickname: z.boolean().optional(),
 });
 export type NameList = z.infer<typeof NameList>;
+
+// ---------------------------------------------------------------- Adventures (keyed encounters, random tables, maps)
+
+/** Monsters in one keyed area: an id from any book's monsters, how many, and a printed name or hit points for named ones. */
+export const AdventureGroup = z.object({
+  monster: Id,
+  count: z.number().int().positive(),
+  /** "Klarg", "Yeemik": the one creature's own name (count 1). */
+  name: z.string().optional(),
+  /** Printed hit points that replace the stat block's ("a leader with 12 hit points"). */
+  hp: z.number().int().positive().optional(),
+});
+export type AdventureGroup = z.infer<typeof AdventureGroup>;
+export const AdventureArea = z.object({
+  /** Map key as printed ("1", "8"); absent for unkeyed scenes (the goblin ambush). */
+  key: z.string().optional(),
+  name: Text,
+  page: z.number().int().positive(),
+  groups: z.array(AdventureGroup).default([]),
+  /** A short DM reminder: who joins later, who flees, traps. */
+  note: z.string().optional(),
+});
+export type AdventureArea = z.infer<typeof AdventureArea>;
+export const AdventureLocation = z.object({
+  id: Id,
+  name: Text,
+  /** The adventure part it belongs to ("Part 1: Goblin Arrows"). */
+  part: Text,
+  page: z.number().int().positive(),
+  /** The map of this location, by AdventureMap id. */
+  map: Id.optional(),
+  areas: z.array(AdventureArea).min(1),
+});
+/** A random encounter table: each row rolls a number of one kind of monster. */
+export const AdventureTable = z.object({
+  id: Id,
+  name: Text,
+  page: z.number().int().positive(),
+  die: z.string(),
+  /** When to roll ("Once during the day and once at night: d20, 17–20 = encounter"). */
+  note: z.string().optional(),
+  rows: z.array(z.object({ min: z.number().int().positive(), max: z.number().int().positive(), monster: Id, dice: z.string(), label: Text })).min(1),
+});
+export type AdventureTable = z.infer<typeof AdventureTable>;
+/** A map cropped from the page scan, stored in the private "adventure-maps" bucket at {book}/{id}.webp. */
+export const AdventureMap = z.object({
+  id: Id,
+  name: Text,
+  page: z.number().int().positive(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+export type AdventureMap = z.infer<typeof AdventureMap>;
+export const Adventure = Base.extend({
+  /** "Characters level 1–5". */
+  levels: z.string().optional(),
+  locations: z.array(AdventureLocation).min(1),
+  tables: z.array(AdventureTable).default([]),
+  maps: z.array(AdventureMap).default([]),
+});
+export type Adventure = z.infer<typeof Adventure>;

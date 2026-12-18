@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { normalizeSettings, type AbilityMethod, type CampaignSettings as Settings } from "@dnd/engine";
 import type { Book } from "@dnd/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
-import { BOOK_NAMES, useAvailableBooks } from "../lib/content";
+import { BOOK_NAMES, useAdventures, useAvailableBooks } from "../lib/content";
 import { supabase, must } from "../lib/supabase";
 import type { Json } from "../lib/database.types";
 import { Badge, Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
@@ -25,6 +25,7 @@ export default function CampaignSettings() {
   const qc = useQueryClient();
   const profile = useProfile();
   const mine = useMyCampaigns();
+  const adventures = useAdventures();
   const books = useAvailableBooks().filter((b) => !["DMG", "MM"].includes(b.toUpperCase()));
   const campaign = useQuery({ queryKey: ["campaign", id], queryFn: async () => must(await supabase.from("campaigns").select("*").eq("id", id).single()) });
   const [s, setS] = useState<Settings | null>(null);
@@ -66,6 +67,14 @@ export default function CampaignSettings() {
             ))}
           </div>
         )}
+      </Card>
+
+      <Card title="Adventure">
+        <Select label="Published adventure being played" value={cur.adventure ?? ""} onChange={(ev) => set({ adventure: ev.target.value || undefined })}>
+          <option value="">None (homebrew or your own)</option>
+          {(adventures.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}{a.levels ? ` (${a.levels.replace(/^Characters /, "")})` : ""}</option>)}
+        </Select>
+        <p className="mt-1 text-xs text-muted">Its keyed encounters and random tables appear in the encounter generator, and its maps on the Maps page.</p>
       </Card>
 
       <Card title="Character creation">

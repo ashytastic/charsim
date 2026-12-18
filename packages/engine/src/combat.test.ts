@@ -32,6 +32,11 @@ describe("combat tracker", () => {
     expect(new Set(rolled.combatants.map((c) => c.hp)).size).toBeGreaterThan(1);
   });
 
+  it("uses an adventure's printed names and hit points", () => {
+    const s = addMonsters(newCombat(), [{ monster: "goblin", count: 1, name: "Yeemik", hp: 12 }, { monster: "goblin", count: 2 }], monsters, mulberry32(1));
+    expect(s.combatants.map((c) => [c.name, c.hp, c.maxHp])).toEqual([["Yeemik", 12, 12], ["Goblin 1", 7, 7], ["Goblin 2", 7, 7]]);
+  });
+
   it("orders by initiative, then Dexterity, then characters first; turns wrap into a new round and skip the fallen", () => {
     let s = newCombat();
     s = addCharacter(s, { id: "p1", name: "Bruenor", dex: 0, init: 12 });

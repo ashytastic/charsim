@@ -51,20 +51,23 @@ export function monsterHp(m: Monster, mode: CombatState["hpMode"], rng: Rng): nu
   return m.hp.average;
 }
 
-/** One combatant per monster ("Goblin 1", "Goblin 2"…), numbered after any already in the fight, initiative rolled. */
+/**
+ * One combatant per monster ("Goblin 1", "Goblin 2"…), numbered after any already in the fight, initiative rolled.
+ * A group with a printed name ("Klarg") or hit points ("a leader with 12 hit points") uses them instead.
+ */
 export function addMonsters(state: CombatState, groups: Group[], monsters: Map<string, Monster>, rng: Rng): CombatState {
   const added: Combatant[] = [];
   for (const g of groups) {
     const m = monsters.get(g.monster);
     if (!m) continue;
-    const already = [...state.combatants, ...added].filter((c) => c.monster === m.id).length;
+    const already = [...state.combatants, ...added].filter((c) => c.monster === m.id && c.name.startsWith(m.name)).length;
     const solo = g.count === 1 && already === 0;
     for (let i = 0; i < g.count; i++) {
-      const hp = monsterHp(m, state.hpMode, rng);
+      const hp = g.hp ?? monsterHp(m, state.hpMode, rng);
       const resist = m.traits.find((t) => /^Legendary Resistance/.test(t.name))?.usage?.perDay;
       const recharge = Object.fromEntries([...m.actions, ...m.traits, ...m.reactions].filter((e) => e.usage?.recharge).map((e) => [e.name, e.usage!.recharge!]));
       added.push({
-        uid: uid(), kind: "monster", monster: m.id, name: solo ? m.name : `${m.name} ${already + i + 1}`,
+        uid: uid(), kind: "monster", monster: m.id, name: g.name ? (g.count > 1 ? `${g.name} ${i + 1}` : g.name) : solo ? m.name : `${m.name} ${already + i + 1}`,
         init: rollDice("d20", rng) + mod(m.abilities.dex), dex: mod(m.abilities.dex), hp, maxHp: hp, ac: m.ac[0]?.value, conditions: [],
         ...(m.legendary ? { legendary: { max: m.legendary.count, used: 0 } } : {}),
         ...(resist ? { resist: { max: resist, used: 0 } } : {}),
