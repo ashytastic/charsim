@@ -18,6 +18,7 @@ import { useCharacter, useCharacterDraft, type Draft } from "../lib/characters";
 import type { Json } from "../lib/database.types";
 import { SaveIndicator } from "./builder/Builder";
 import { supabase } from "../lib/supabase";
+import { SharedMaps } from "../components/MapView";
 import { useCampaignContent, useMonsters } from "../lib/content";
 import { cryptoRng, rollDie } from "../lib/dice";
 import { Badge, Button, Card, Disclosure, ErrorText, Prose, Select, Source, Spinner } from "../components/ui";
@@ -86,7 +87,7 @@ const NEW_TURN: Turn = { active: false, round: 0, moved: 0, dash: 0, difficult: 
 const CONDITIONS = ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"];
 
 const PANELS = [
-  ["skills", "Skills"], ["buffs", "Buffs"], ["spells", "Spells"], ["backpack", "Backpack"], ["wildshape", "Wild Shape"], ["companions", "Companions"], ["features", "Features & traits"],
+  ["skills", "Skills"], ["buffs", "Buffs"], ["spells", "Spells"], ["backpack", "Backpack"], ["maps", "Maps"], ["wildshape", "Wild Shape"], ["companions", "Companions"], ["features", "Features & traits"],
   ["proficiencies", "Proficiencies & languages"], ["defenses", "Defenses"], ["personality", "Backstory & personality"], ["notes", "Notes"],
 ] as const;
 type PanelId = (typeof PANELS)[number][0];
@@ -747,7 +748,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   useEffect(() => { localStorage.setItem("sheet:panels", JSON.stringify(slots)); }, [slots]);
   const [phonePanel, setPhonePanel] = useState<PanelId | "more" | null>(null);
 
-  const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} d={d} base={base} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} cast={startCast} rollAgain={rollAgain} applyCustom={applyCustom} receive={receive} />;
+  const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} campaignId={campaignId} d={d} base={base} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} cast={startCast} rollAgain={rollAgain} applyCustom={applyCustom} receive={receive} />;
   const picker = (value: string, onChange: (v: string) => void, allowNone: boolean) => (
     <Select aria-label="Panel" className="py-1.5 text-sm font-medium" value={value} onChange={(e) => onChange(e.target.value)}>
       {allowNone && <option value="">— no second panel —</option>}
@@ -1487,8 +1488,8 @@ function ShortRest({ d, p, setP, done, cancel, dice }: { d: Derived; p: Proto; s
 
 // ------------------------------------------------------------------ panels
 
-function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, cast, rollAgain, applyCustom, receive }: {
-  k: PanelId; d: Derived; base: Derived; data: CharacterData; content: Content; edit: { set: (fn: (c: CharacterData) => CharacterData) => void }; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay;
+function PanelBody({ k, campaignId, d, base, data, content, edit, p, setP, dice, setPlay, cast, rollAgain, applyCustom, receive }: {
+  k: PanelId; campaignId: string; d: Derived; base: Derived; data: CharacterData; content: Content; edit: { set: (fn: (c: CharacterData) => CharacterData) => void }; p: Proto; setP: SetP; dice: Dice; setPlay: SetPlay;
   cast: (sid: string, slot: string, c: Derived["casters"][number]) => void; rollAgain: (sid: string, c: Derived["casters"][number]) => void; applyCustom: (fx: Omit<ActiveEffect, "uid" | "from">) => void; receive: (fx: Omit<ActiveEffect, "uid">) => void;
 }) {
   const list = (cat: string, ids: string[]) => ids.map((id) => profName(cat, id, content)).sort().join(", ") || "–";
@@ -1517,6 +1518,7 @@ function PanelBody({ k, d, base, data, content, edit, p, setP, dice, setPlay, ca
       </div>
     );
     case "features": return <FeaturesPanel d={d} />;
+    case "maps": return <SharedMaps campaignId={campaignId} />;
     case "wildshape": return <WildShapePanel d={d} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} />;
     case "companions": return <CompanionsPanel d={d} data={data} edit={edit} dice={dice} />;
     case "proficiencies": return (
