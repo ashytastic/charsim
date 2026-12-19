@@ -1,20 +1,21 @@
 /**
- * Narration for read-aloud text: speak it with the browser's offline voices (the default) or Piper voices made on this
- * device, give quoted speech to a cast of character voices, and light up the sentence being read.
- * Settings live on this device (localStorage); the cast is per adventure.
+ * Narration for read-aloud text: speak it with the browser's offline voices (the default) or Kokoro voices made on this
+ * device, give quoted speech to a cast of character voices, respell names the DM lists, and light up the sentence read.
+ * Settings live on this device (localStorage); the cast and pronunciations are per adventure.
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { speechLines, type SpeechLine } from "@dnd/engine";
-import { narrator, parsePiper, type Utterance, type VoiceRef } from "../lib/narration/narrator";
-import { PIPER_MODELS } from "../lib/narration/piper-voices";
-import { downloadModel, piperSupported, removeModel, storedModels } from "../lib/narration/piper";
+import { narrator, parseKokoro, type Utterance, type VoiceRef } from "../lib/narration/narrator";
+import { KOKORO_MODELS, KOKORO_VOICES, kokoroVoiceLabel } from "../lib/narration/kokoro-voices";
+import { chooseModel, cpuOnly, downloadModel, hasWebGpu, kokoroSupported, removeModel, setCpuOnly, storedModels, warmUp } from "../lib/narration/kokoro";
+import { respell } from "../lib/narration/say";
 import { Button, Card, Select } from "./ui";
 
 // ------------------------------------------------------------ settings (this device)
 
-export type NarrationSettings = { narrator: VoiceRef; character: VoiceRef; rate: number; cast: Record<string, Record<string, VoiceRef>> };
+export type NarrationSettings = { narrator: VoiceRef; character: VoiceRef; rate: number; cast: Record<string, Record<string, VoiceRef>>; say: Record<string, Record<string, string>> };
 const KEY = "narration:v1";
-const DEFAULTS: NarrationSettings = { narrator: "", character: "", rate: 1, cast: {} };
+const DEFAULTS: NarrationSettings = { narrator: "", character: "", rate: 1, cast: {}, say: {} };
 let current: NarrationSettings = (() => {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return DEFAULTS; }
 })();
@@ -55,18 +56,12 @@ function autoVoice(web: SpeechSynthesisVoice[]): VoiceRef | null {
   return v ? `web:${v.voiceURI}` : null;
 }
 
-/** A voice that can speak now: a Piper voice only once downloaded, a web voice only if this browser has it. */
+/** A voice that can speak now: a Kokoro voice once the model is downloaded, a web voice only if this browser has it. */
 function usable(ref: VoiceRef, stored: string[], web: SpeechSynthesisVoice[]): boolean {
   if (!ref) return false;
-  const pp = parsePiper(ref);
-  if (pp) return stored.includes(pp.model);
+  const kv = parseKokoro(ref);
+  if (kv) return stored.length > 0 && KOKORO_VOICES.some((v) => v.id === kv);
   return web.some((v) => `web:${v.voiceURI}` === ref);
-}
-
-export function voiceLabel(ref: VoiceRef, web: SpeechSynthesisVoice[]): string {
-  const pp = parsePiper(ref);
-  if (pp) return PIPER_MODELS.find((m) => m.id === pp.model)?.speakers.find((s) => s.id === pp.speaker)?.name ?? pp.model;
-  return web.find((v) => `web:${v.voiceURI}` === ref)?.name ?? "—";
 }
 
 function VoiceSelect({ value, onChange, stored, web, empty, label }: { value: VoiceRef; onChange: (v: VoiceRef) => void; stored: string[]; web: SpeechSynthesisVoice[]; empty: string; label: string }) {
@@ -74,15 +69,11 @@ function VoiceSelect({ value, onChange, stored, web, empty, label }: { value: Vo
   return (
     <Select aria-label={label} className="w-full! min-w-0 px-2! py-0.5! text-xs!" value={value} onChange={(ev) => onChange(ev.target.value)}>
       <option value="">{empty}</option>
-      {piperSupported() && (
-        <optgroup label="Piper (made on this device)">
-          {PIPER_MODELS.flatMap((m) => m.speakers.map((s) => (
-            <option key={`${m.id}#${s.id}`} value={`piper:${m.id}#${s.id}`} disabled={!stored.includes(m.id)}>
-              {s.name}: {s.vibe}{stored.includes(m.id) ? "" : " (download first)"}
-            </option>
-          )))}
+      {kokoroSupported() && (["UK", "US"] as const).map((acc) => (
+        <optgroup key={acc} label={`Kokoro, ${acc} (made on this device)${stored.length ? "" : ": download it first"}`}>
+          {KOKORO_VOICES.filter((v) => v.accent === acc).map((v) => <option key={v.id} value={`kokoro:${v.id}`} disabled={!stored.length}>{kokoroVoiceLabel(v)}</option>)}
         </optgroup>
-      )}
+      ))}
       {local.length > 0 && <optgroup label="Device voices (offline)">{local.map((v) => <option key={v.voiceURI} value={`web:${v.voiceURI}`}>{v.name} ({v.lang})</option>)}</optgroup>}
       {online.length > 0 && <optgroup label="Online voices (send the text to Microsoft or Google)">{online.map((v) => <option key={v.voiceURI} value={`web:${v.voiceURI}`}>{v.name} ({v.lang}) · online</option>)}</optgroup>}
     </Select>
@@ -108,17 +99,20 @@ export function useNarration(texts: string[], adventure: string) {
   const lines = useMemo(() => speechLines(texts, names ? names.split("\n") : []), [texts, names]);
   const auto = autoVoice(web);
   const pick = (ref: VoiceRef | undefined, fallback: VoiceRef | null) => (ref && usable(ref, stored, web) ? ref : fallback);
+  const say = s.say[adventure] ?? {};
   const narr = pick(s.narrator, auto);
   const charV = pick(s.character, narr);
+  // get the model going while the DM reads the scene
+  useEffect(() => { for (const v of [narr, charV]) { const k = v && parseKokoro(v); if (k) warmUp(k); } }, [narr, charV]);
   const voiceFor = (l: SpeechLine) => (l.speaker === undefined ? narr : l.speaker ? pick(cast[l.speaker], charV) : charV);
   const play = (box?: number) => {
     const list: Utterance[] = [];
     lines.forEach((l, key) => {
       if (box !== undefined && l.box !== box) return;
       const voice = voiceFor(l);
-      if (voice) list.push({ key, text: l.text, voice });
+      if (voice) list.push({ key, text: respell(l.text, say), voice });
     });
-    if (!list.length) return narrator.fail("No voice to read with: this browser has no speech voices; download a Piper voice under Narration.");
+    if (!list.length) return narrator.fail("No voice to read with: this browser has no speech voices; download Kokoro under Narration.");
     void narrator.play(list, s.rate);
   };
   return { lines, play };
@@ -180,21 +174,30 @@ export function NarrationPanel({ adventure, suggestions }: { adventure: string; 
   const [loading, setLoading] = useState<Record<string, number>>({});
   const [err, setErr] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  const [word, setWord] = useState(""), [as, setAs] = useState("");
+  const [gpu, setGpu] = useState<boolean | null>(null);
+  const [running, setRunning] = useState<string | null>(null);
+  const [cpu, setCpu] = useState(cpuOnly);
+  useEffect(() => { void hasWebGpu().then(setGpu); }, [cpu]);
+  useEffect(() => { void chooseModel(stored as ("full" | "compact")[]).then((c) => setRunning(c ? `${c.model.name} on ${c.device === "webgpu" ? "the GPU (WebGPU)" : "the CPU"}` : null)); }, [stored, cpu]);
   const cast = s.cast[adventure] ?? {};
+  const say = s.say[adventure] ?? {};
   const setCast = (fn: (c: Record<string, VoiceRef>) => Record<string, VoiceRef>) => setSettings((x) => ({ ...x, cast: { ...x.cast, [adventure]: fn(x.cast[adventure] ?? {}) } }));
+  const setSay = (fn: (c: Record<string, string>) => Record<string, string>) => setSettings((x) => ({ ...x, say: { ...x.say, [adventure]: fn(x.say?.[adventure] ?? {}) } }));
   const addName = (n: string) => { const t = n.trim(); if (t && !(t in cast)) setCast((c) => ({ ...c, [t]: "" })); };
 
   const download = async (id: string) => {
-    const m = PIPER_MODELS.find((x) => x.id === id)!;
+    const m = KOKORO_MODELS.find((x) => x.id === id)!;
     setErr(null);
     setLoading((l) => ({ ...l, [id]: 0 }));
     try { await downloadModel(m, (f) => setLoading((l) => ({ ...l, [id]: f }))); await refreshStored(); }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     setLoading((l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== id)));
   };
-  const remove = async (id: string) => { await removeModel(PIPER_MODELS.find((x) => x.id === id)!); await refreshStored(); };
-  const tryVoice = (voice: VoiceRef) => { if (voice) void narrator.play([{ key: -1, text: SAMPLE, voice }], s.rate); };
+  const remove = async (id: string) => { await removeModel(KOKORO_MODELS.find((x) => x.id === id)!); await refreshStored(); };
+  const tryVoice = (voice: VoiceRef) => { if (voice) void narrator.play([{ key: -1, text: respell(SAMPLE, say), voice }], s.rate); };
   const offline = web.filter((v) => v.localService).length, online = web.length - offline;
+  const recommended = gpu === false ? "compact" : "full";
 
   return (
     <Card title="Narration" collapseKey="cockpit:narration" defaultOpen={false}>
@@ -210,8 +213,8 @@ export function NarrationPanel({ adventure, suggestions }: { adventure: string; 
           <span className="flex items-center gap-2"><input type="range" aria-label="Speed" min={0.7} max={1.4} step={0.05} value={s.rate} onChange={(ev) => { const r = Number(ev.target.value); setSettings((x) => ({ ...x, rate: r })); }} /><span className="text-xs">{s.rate.toFixed(2)}×</span></span>
         </div>
         <p className="text-xs text-subtle">
-          {web.length ? `This browser has ${offline} offline and ${online} online voice${online === 1 ? "" : "s"}.` : "This browser has no speech voices of its own; download a Piper voice."}
-          {" "}Offline voices and Piper keep the text on this device; online voices send it to Microsoft or Google.
+          {web.length ? `This browser has ${offline} offline and ${online} online voice${online === 1 ? "" : "s"}.` : "This browser has no speech voices of its own; download Kokoro."}
+          {" "}Offline voices and Kokoro keep the text on this device; online voices send it to Microsoft or Google.
         </p>
 
         <div>
@@ -238,37 +241,58 @@ export function NarrationPanel({ adventure, suggestions }: { adventure: string; 
           )}
         </div>
 
-        {piperSupported() && (
+        <div>
+          <p className="text-xs font-semibold uppercase text-subtle">Pronunciations</p>
+          <p className="text-xs text-muted">Names the voices get wrong: write how to say them, e.g. Phandalin → fan-DAH-lin.</p>
+          <ul className="mt-1 space-y-1" aria-label="Pronunciations">
+            {Object.entries(say).map(([w, a]) => (
+              <li key={w} className="flex items-center gap-1 text-xs">
+                <span className="w-28 shrink-0 truncate font-medium" title={w}>{w}</span>
+                <span className="min-w-0 flex-1">→ {a}</span>
+                <Button variant="ghost" className="px-1.5 py-0 text-xs" onClick={() => void narrator.play([{ key: -1, text: respell(w, say), voice: s.narrator || autoVoice(web) || "" }], s.rate)}>Try</Button>
+                <Button variant="ghost" className="px-1.5 py-0 text-xs" aria-label={`Remove pronunciation ${w}`} onClick={() => setSay((c) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== w)))}>✕</Button>
+              </li>
+            ))}
+          </ul>
+          <form className="mt-1 flex gap-1" onSubmit={(ev) => { ev.preventDefault(); if (word.trim() && as.trim()) setSay((c) => ({ ...c, [word.trim()]: as.trim() })); setWord(""); setAs(""); }}>
+            <input aria-label="Word" className="w-28 rounded border border-line bg-transparent px-2 py-0.5 text-xs" placeholder="Word" value={word} onChange={(ev) => setWord(ev.target.value)} />
+            <input aria-label="Say it as" className="min-w-0 flex-1 rounded border border-line bg-transparent px-2 py-0.5 text-xs" placeholder="say it as" value={as} onChange={(ev) => setAs(ev.target.value)} />
+            <Button variant="secondary" className="px-2 py-0.5 text-xs" type="submit">Add</Button>
+          </form>
+        </div>
+
+        {kokoroSupported() && (
           <div>
-            <p className="text-xs font-semibold uppercase text-subtle">Piper voices</p>
-            <p className="text-xs text-muted">Natural-sounding voices made on this device. Each is a one-time download from Hugging Face, kept in this browser.</p>
-            <ul className="mt-1 space-y-1.5" aria-label="Piper voices">
-              {PIPER_MODELS.map((m) => {
+            <p className="text-xs font-semibold uppercase text-subtle">Kokoro voices</p>
+            <p className="text-xs text-muted">
+              Natural-sounding voices made on this device: one download from Hugging Face, kept in this browser, with {KOKORO_VOICES.length} English voices.
+              {gpu === null ? "" : gpu ? " This device has WebGPU: get the full model." : " This device has no WebGPU: the compact model suits it better."}
+            </p>
+            <ul className="mt-1 space-y-1.5" aria-label="Kokoro models">
+              {KOKORO_MODELS.map((m) => {
                 const has = stored.includes(m.id), pct = loading[m.id];
                 return (
                   <li key={m.id} className="rounded border border-line p-1.5">
                     <div className="flex items-center gap-1">
-                      <span className="min-w-0 flex-1 text-xs"><b>{m.name}</b> <span className="text-subtle">{m.mb} MB · {m.license}</span></span>
+                      <span className="min-w-0 flex-1 text-xs"><b>{m.name}</b> <span className="text-subtle">{m.mb} MB</span>{m.id === recommended && <span className="text-subtle"> · recommended here</span>}</span>
                       {pct !== undefined ? <span className="text-xs" role="progressbar" aria-valuenow={Math.round(pct * 100)}>{Math.round(pct * 100)}%</span>
                         : has ? <Button variant="ghost" className="px-1.5 py-0 text-xs" aria-label={`Remove ${m.name}`} onClick={() => void remove(m.id)}>Remove</Button>
-                        : <Button variant="secondary" className="px-1.5 py-0 text-xs" aria-label={`Download ${m.name}`} onClick={() => void download(m.id)}>Download</Button>}
+                        : <Button variant={m.id === recommended ? "secondary" : "ghost"} className="px-1.5 py-0 text-xs" aria-label={`Download ${m.name}`} onClick={() => void download(m.id)}>Download</Button>}
                     </div>
-                    <ul className="mt-0.5 space-y-0.5">
-                      {m.speakers.map((sp) => (
-                        <li key={sp.id} className="flex items-center gap-1 text-xs text-muted">
-                          <span className="min-w-0 flex-1">{m.speakers.length > 1 ? <b>{sp.name}: </b> : null}{sp.vibe}</span>
-                          {has && <Button variant="ghost" className="px-1.5 py-0 text-xs" aria-label={`Try ${sp.name}`} onClick={() => tryVoice(`piper:${m.id}#${sp.id}`)}>Try</Button>}
-                        </li>
-                      ))}
-                    </ul>
+                    <p className="text-xs text-muted">{m.note}</p>
                   </li>
                 );
               })}
             </ul>
+            {running && <p className="mt-1 text-xs text-muted" role="status">Using {running}.</p>}
+            <label className="mt-1 flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={cpu} onChange={(ev) => { const on = ev.target.checked; setCpuOnly(on); setCpu(on); }} />
+              Use the CPU, not the GPU (if narration stalls while a game or another app is using the graphics card)
+            </label>
             {err && <p className="text-xs text-red-600 dark:text-red-400" role="alert">{err}</p>}
             <p className="mt-1 text-[11px] text-subtle">
-              Piper narration uses Piper (MIT), ONNX Runtime Web (MIT) and espeak-ng (GPL-3.0, source at github.com/rhasspy/espeak-ng)
-              through piper-phonemize; voice models from huggingface.co/rhasspy/piper-voices under the licenses shown.
+              Kokoro-82M (Apache-2.0, hexgrad) runs in ONNX Runtime Web (MIT); phonemes by espeak-ng (GPL-3.0, source at github.com/espeak-ng/espeak-ng)
+              through phonemizer.js. Each voice is a 0.5 MB style file, fetched the first time it speaks.
             </p>
           </div>
         )}

@@ -1,18 +1,15 @@
 /**
- * Plays a list of lines, each in its own voice: the browser's speech voices (speechSynthesis) or Piper (made on this
+ * Plays a list of lines, each in its own voice: the browser's speech voices (speechSynthesis) or Kokoro (made on this
  * device in a worker, played through Web Audio; the next lines are made while one plays).
- * A voice is named by a string: "web:<voiceURI>" or "piper:<model id>#<speaker>".
+ * A voice is named by a string: "web:<voiceURI>" or "kokoro:<voice id>".
  */
-import { synthesize } from "./piper";
+import { synthesize } from "./kokoro";
 
 export type VoiceRef = string;
 export type Utterance = { key: number; text: string; voice: VoiceRef };
 export type NarratorState = { playing: boolean; paused: boolean; line: number | null; error: string | null };
 
-export const parsePiper = (v: VoiceRef) => {
-  const m = /^piper:([^#]+)#(.*)$/.exec(v);
-  return m ? { model: m[1], speaker: m[2] } : null;
-};
+export const parseKokoro = (v: VoiceRef) => (v.startsWith("kokoro:") ? v.slice(7) : null);
 
 const AHEAD = 2;
 
@@ -32,13 +29,13 @@ export class Narrator {
     const run = ++this.run;
     if (!list.length) return;
     this.set({ playing: true, paused: false, line: null, error: null });
-    // Piper lines are made ahead of time, a couple at a time
+    // Kokoro lines are made ahead of time, a couple at a time
     const made = new Map<number, Promise<{ pcm: Float32Array; sampleRate: number }>>();
     const make = (i: number) => {
       const u = list[i];
-      const pp = u && parsePiper(u.voice);
-      if (!pp || made.has(i)) return;
-      const pr = synthesize(pp.model, pp.speaker, u.text, rate);
+      const kv = u && parseKokoro(u.voice);
+      if (!kv || made.has(i)) return;
+      const pr = synthesize(kv, u.text, rate);
       pr.catch(() => {});
       made.set(i, pr);
     };
@@ -47,7 +44,7 @@ export class Narrator {
         if (run !== this.run) return;
         for (let k = i; k <= i + AHEAD; k++) make(k);
         const u = list[i];
-        if (parsePiper(u.voice)) {
+        if (parseKokoro(u.voice)) {
           const audio = await made.get(i)!;
           if (run !== this.run) return;
           this.set({ line: u.key });
