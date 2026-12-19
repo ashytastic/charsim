@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import type { AdventureFlow } from "@dnd/schema";
+import { goTo, learn, normalizeProgress, proposals, resolveScene, setQuest, startChapter, startProgress } from "./flow.ts";
+
+// an invented adventure (no book content in this public repo)
+const sc = (key: string, name: string, links: string[] = [], extra = {}) => ({ key, name, page: 1, readAloud: [`You see ${name}.`], links, exits: [], sets: [], ...extra });
+const flow: AdventureFlow = {
+  id: "test-tale", name: "Test Tale", source: { book: "PHB", page: 1 },
+  start: { location: "road", scene: "road" },
+  chapters: [
+    { id: "c1", name: "Chapter 1", page: 1, levels: [1, 2], goal: "Find the cave.", locations: ["road", "cave"], done: ["boss-down"], next: "c2" },
+    { id: "c2", name: "Chapter 2", page: 2, levels: [2, 3], goal: "Go home.", locations: ["town"], done: ["home"] },
+  ],
+  locations: [
+    { id: "road", name: "Road", page: 1, chapter: "c1", intro: [], scenes: [sc("road", "Road", [], { sets: ["ambushed"] })], exits: [{ location: "cave" }, { location: "town", requires: ["boss-down"] }] },
+    { id: "cave", name: "Cave", page: 2, chapter: "c1", intro: [], start: "1", scenes: [sc("1", "Mouth", ["2"]), sc("2", "Hall", ["1", "3"]), sc("3", "Lair", ["2"], { sets: ["boss-down"] }), sc("4", "Pit")], exits: [{ location: "road" }] },
+    { id: "town", name: "Town", page: 3, chapter: "c2", intro: [], rest: true, scenes: [sc("inn", "Inn", [], { rest: true }), sc("temple", "Temple", [], { holy: true })], exits: [] },
+  ],
+  quests: [{ id: "q", name: "Kill the boss", page: 1, giver: "Ana", from: { location: "road" }, to: ["cave"], requires: [], done: "boss-down", summary: "Go." }],
+  flags: [{ id: "ambushed", name: "Ambushed" }, { id: "boss-down", name: "Boss down" }, { id: "home", name: "Home" }],
+};
+
+describe("flow", () => {
+  it("starts at the start, offers the quest and the road's resolution", () => {
+    const p = startProgress(flow);
+    expect([p.location, p.scene, p.chapter]).toEqual(["road", "road", "c1"]);
+    const ids = proposals(flow, p, { partyLevel: 1 }).map((x) => x.id);
+    expect(ids).toContain("quest:q");
+    expect(ids).toContain("resolve:road/road");
+    expect(ids).toContain("travel:cave");
+    expect(ids).not.toContain("travel:town"); // needs the boss down
+  });
+  it("moves through linked scenes, resolves flags, finishes quests and the chapter", () => {
+    let p = setQuest(flow, startProgress(flow), "q", "accepted");
+    const travel = proposals(flow, p, { partyLevel: 1 }).find((x) => x.id === "travel:cave")!;
+    expect(travel.why).toMatch(/Kill the boss/);
+    p = goTo(flow, p, "cave");
+    expect(p.scene).toBe("1");
+    const next = proposals(flow, p, { partyLevel: 1 }).filter((x) => x.kind === "scene");
+    expect(next[0]!.id).toBe("scene:cave/2"); // linked beats unlinked
+    p = goTo(flow, p, "cave", "3");
+    const r = resolveScene(flow, p, "cave", "3");
+    expect([r.flags, r.quests, r.chapterDone]).toEqual([["boss-down"], ["q"], "c1"]);
+    const after = proposals(flow, r.progress, { partyLevel: 1, advancement: "milestone" });
+    expect(after[0]!.id).toBe("chapter:c2");
+    expect(after.map((x) => x.id)).toContain("level:2");
+    p = startChapter(flow, r.progress, "c2");
+    expect(proposals(flow, p, { partyLevel: 1, advancement: "milestone" }).map((x) => x.id)).toContain("level:2");
+    expect(proposals(flow, p, { partyLevel: 2, advancement: "milestone" }).map((x) => x.id)).not.toContain("level:3");
+  });
+  it("offers fate beats for queued revivals in safe and holy places", () => {
+    let p = goTo(flow, startProgress(flow), "town", "temple");
+    const ids = proposals(flow, p, { partyLevel: 2, revivals: 1 }).map((x) => x.id);
+    expect(ids).toEqual(expect.arrayContaining(["beat:long-rest", "beat:holy-place"]));
+    p = goTo(flow, p, "town", "inn");
+    expect(proposals(flow, p, { partyLevel: 2 }).map((x) => x.id)).not.toContain("beat:long-rest");
+  });
+  it("learns from the DM: dismissed proposals go, weights move within bounds", () => {
+    const p = startProgress(flow);
+    const x = proposals(flow, p, { partyLevel: 1 }).find((y) => y.kind === "travel")!;
+    let q = learn(p, x, false);
+    expect(proposals(flow, q, { partyLevel: 1 }).map((y) => y.id)).not.toContain(x.id);
+    expect(q.weights.travel).toBe(0.95);
+    for (let i = 0; i < 30; i++) q = learn(q, x, true);
+    expect(q.weights.travel).toBe(1.5);
+    expect(normalizeProgress({ adventure: "other" }, flow).location).toBe("road");
+  });
+});

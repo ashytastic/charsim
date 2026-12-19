@@ -635,3 +635,91 @@ export const Adventure = Base.extend({
   maps: z.array(AdventureMap).default([]),
 });
 export type Adventure = z.infer<typeof Adventure>;
+
+/**
+ * How an adventure flows (AI DM step 5), per book in the "flows" collection, id = the adventure's id: chapters with their
+ * level range and goal, every location's scenes (keyed map areas and named places) with the read-aloud text, the links
+ * between scenes, exits to other locations, quests and the story flags that mark progress. engine/src/flow.ts runs it.
+ */
+export const FlowExit = z.object({
+  location: Id, scene: z.string().optional(), label: z.string().optional(),
+  /** Flags the party needs first (knowing where the castle is). */
+  requires: z.array(Id).optional(),
+});
+export type FlowExit = z.infer<typeof FlowExit>;
+export const FlowScene = z.object({
+  /** The map key ("3") or a slug for a named place ("stonehill-inn"). */
+  key: z.string().min(1),
+  name: Text,
+  page: z.number().int().positive(),
+  /** Boxed text to read aloud, in order. */
+  readAloud: z.array(z.string()).default([]),
+  /** Scene keys in the same location reachable from here (from "area N" in the text, or the map). */
+  links: z.array(z.string()).default([]),
+  exits: z.array(FlowExit).default([]),
+  /** Flags this scene marks once the DM resolves it (an encounter won, a prisoner freed). */
+  sets: z.array(Id).default([]),
+  /** A short DM reminder in our own words: what matters here for the story. */
+  note: z.string().optional(),
+  holy: z.boolean().optional(),
+  rest: z.boolean().optional(),
+});
+export type FlowScene = z.infer<typeof FlowScene>;
+export const FlowLocation = z.object({
+  id: Id,
+  name: Text,
+  page: z.number().int().positive(),
+  chapter: Id,
+  /** The location's opening read-aloud text. */
+  intro: z.array(z.string()).default([]),
+  /** Where the party usually comes in. */
+  start: z.string().optional(),
+  scenes: z.array(FlowScene).default([]),
+  exits: z.array(FlowExit).default([]),
+  /** A temple or shrine (the fate system's "holy place" beat). */
+  holy: z.boolean().optional(),
+  /** A safe place for a long rest (a town, an inn). */
+  rest: z.boolean().optional(),
+});
+export type FlowLocation = z.infer<typeof FlowLocation>;
+export const FlowQuest = z.object({
+  id: Id,
+  name: Text,
+  page: z.number().int().positive(),
+  giver: Text,
+  /** Where it is given (location, scene). */
+  from: FlowExit,
+  /** Where it leads. */
+  to: z.array(Id).default([]),
+  reward: z.string().optional(),
+  /** Flags needed before it's offered. */
+  requires: z.array(Id).default([]),
+  /** The flag that completes it. */
+  done: Id,
+  side: z.boolean().optional(),
+  summary: Text,
+});
+export type FlowQuest = z.infer<typeof FlowQuest>;
+export const FlowFlag = z.object({ id: Id, name: Text, page: z.number().int().positive().optional() });
+export const FlowChapter = z.object({
+  id: Id,
+  name: Text,
+  page: z.number().int().positive(),
+  /** The party's level coming in and going out. */
+  levels: z.tuple([z.number().int().min(1).max(20), z.number().int().min(1).max(20)]),
+  /** The chapter's goal, in our own words. */
+  goal: Text,
+  locations: z.array(Id).min(1),
+  /** Every one of these flags ends the chapter. */
+  done: z.array(Id).min(1),
+  next: Id.optional(),
+});
+export type FlowChapter = z.infer<typeof FlowChapter>;
+export const AdventureFlow = Base.extend({
+  start: FlowExit,
+  chapters: z.array(FlowChapter).min(1),
+  locations: z.array(FlowLocation).min(1),
+  quests: z.array(FlowQuest).default([]),
+  flags: z.array(FlowFlag).default([]),
+});
+export type AdventureFlow = z.infer<typeof AdventureFlow>;

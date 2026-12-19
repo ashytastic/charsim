@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  Adventure, Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, Monster, NameList, OptionalFeature, RollTable, Race, Spell, SpellDamage, SpellEffect, SpellListAddition,
+  Adventure, AdventureFlow, Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, Monster, NameList, OptionalFeature, RollTable, Race, Spell, SpellDamage, SpellEffect, SpellListAddition,
   Subclass, Subrace,
 } from "./entities.ts";
 
@@ -29,6 +29,7 @@ export const COLLECTIONS = {
   tables: RollTable,
   names: NameList,
   adventures: Adventure,
+  flows: AdventureFlow,
 } as const;
 
 export type CollectionName = keyof typeof COLLECTIONS;

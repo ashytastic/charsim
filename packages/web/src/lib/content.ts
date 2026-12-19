@@ -63,7 +63,7 @@ export const BOOK_NAMES: Record<string, string> = {
 };
 
 /** One content collection, loaded only when a page needs it. */
-function useCollection<T>(collection: string, enabled: boolean) {
+export function useCollection<T>(collection: string, enabled: boolean) {
   return useQuery({
     queryKey: [collection],
     enabled,

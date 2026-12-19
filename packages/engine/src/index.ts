@@ -16,3 +16,4 @@ export * from "./monster-turn.ts";
 export * from "./grid.ts";
 export * from "./ai.ts";
 export * from "./fate.ts";
+export * from "./flow.ts";
