@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { speechLines, type SpeechLine } from "@dnd/engine";
 import { narrator, parseKokoro, type Utterance, type VoiceRef } from "../lib/narration/narrator";
 import { KOKORO_MODELS, KOKORO_VOICES, kokoroVoiceLabel } from "../lib/narration/kokoro-voices";
-import { chooseModel, cpuOnly, downloadModel, hasWebGpu, kokoroSupported, removeModel, setCpuOnly, storedModels, warmUp } from "../lib/narration/kokoro";
+import { chooseModel, cpuOnly, downloadModel, dropPrepared, getSpeed, hasWebGpu, kokoroSupported, prepare, removeModel, setCpuOnly, storedModels, subscribeSpeed, warmUp } from "../lib/narration/kokoro";
 import { respell } from "../lib/narration/say";
 import { Button, Card, Select } from "./ui";
 
@@ -105,13 +105,26 @@ export function useNarration(texts: string[], adventure: string) {
   // get the model going while the DM reads the scene
   useEffect(() => { for (const v of [narr, charV]) { const k = v && parseKokoro(v); if (k) warmUp(k); } }, [narr, charV]);
   const voiceFor = (l: SpeechLine) => (l.speaker === undefined ? narr : l.speaker ? pick(cast[l.speaker], charV) : charV);
-  const play = (box?: number) => {
+  const utterances = (box?: number) => {
     const list: Utterance[] = [];
     lines.forEach((l, key) => {
       if (box !== undefined && l.box !== box) return;
       const voice = voiceFor(l);
       if (voice) list.push({ key, text: respell(l.text, say), voice });
     });
+    return list;
+  };
+  // make the scene's Kokoro lines in the background while the DM reads it, so narration doesn't stall on slow devices
+  const all = utterances();
+  const plan = JSON.stringify(all.flatMap((u) => { const k = parseKokoro(u.voice); return k ? [{ voice: k, text: u.text }] : []; }));
+  useEffect(() => {
+    const todo = JSON.parse(plan) as { voice: string; text: string }[];
+    if (!todo.length) return;
+    prepare(todo, s.rate);
+    return () => dropPrepared();
+  }, [plan, s.rate]);
+  const play = (box?: number) => {
+    const list = box === undefined ? all : utterances(box);
     if (!list.length) return narrator.fail("No voice to read with: this browser has no speech voices; download Kokoro under Narration.");
     void narrator.play(list, s.rate);
   };
@@ -165,6 +178,12 @@ export function NarrationError() {
 
 // ------------------------------------------------------------ the voices panel
 
+function speedNote(x: number) {
+  const r = x >= 10 ? Math.round(x) : Math.round(x * 10) / 10;
+  if (x >= 1.5) return `It makes speech ${r}× faster than it plays.`;
+  return `It makes speech about ${r}× as fast as it plays, so each scene is prepared while you read it: wait a little before narrating a long one.`;
+}
+
 const SAMPLE = "The road ahead is dark, but the lantern still burns. Stay close, and keep your blades ready.";
 
 export function NarrationPanel({ adventure, suggestions }: { adventure: string; suggestions: string[] }) {
@@ -178,6 +197,7 @@ export function NarrationPanel({ adventure, suggestions }: { adventure: string; 
   const [gpu, setGpu] = useState<boolean | null>(null);
   const [running, setRunning] = useState<string | null>(null);
   const [cpu, setCpu] = useState(cpuOnly);
+  const speed = useSyncExternalStore(subscribeSpeed, getSpeed);
   useEffect(() => { void hasWebGpu().then(setGpu); }, [cpu]);
   useEffect(() => { void chooseModel(stored as ("full" | "compact")[]).then((c) => setRunning(c ? `${c.model.name} on ${c.device === "webgpu" ? "the GPU (WebGPU)" : "the CPU"}` : null)); }, [stored, cpu]);
   const cast = s.cast[adventure] ?? {};
@@ -284,7 +304,7 @@ export function NarrationPanel({ adventure, suggestions }: { adventure: string; 
                 );
               })}
             </ul>
-            {running && <p className="mt-1 text-xs text-muted" role="status">Using {running}.</p>}
+            {running && <p className="mt-1 text-xs text-muted" role="status">Using {running}.{speed !== null && <> {speedNote(speed)}</>}</p>}
             <label className="mt-1 flex items-center gap-2 text-xs">
               <input type="checkbox" checked={cpu} onChange={(ev) => { const on = ev.target.checked; setCpuOnly(on); setCpu(on); }} />
               Use the CPU, not the GPU (if narration stalls while a game or another app is using the graphics card)

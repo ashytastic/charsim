@@ -3,15 +3,13 @@
  * device in a worker, played through Web Audio; the next lines are made while one plays).
  * A voice is named by a string: "web:<voiceURI>" or "kokoro:<voice id>".
  */
-import { synthesize } from "./kokoro";
+import { settle, synthesize } from "./kokoro";
 
 export type VoiceRef = string;
 export type Utterance = { key: number; text: string; voice: VoiceRef };
 export type NarratorState = { playing: boolean; paused: boolean; line: number | null; error: string | null };
 
 export const parseKokoro = (v: VoiceRef) => (v.startsWith("kokoro:") ? v.slice(7) : null);
-
-const AHEAD = 2;
 
 export class Narrator {
   state: NarratorState = { playing: false, paused: false, line: null, error: null };
@@ -29,23 +27,15 @@ export class Narrator {
     const run = ++this.run;
     if (!list.length) return;
     this.set({ playing: true, paused: false, line: null, error: null });
-    // Kokoro lines are made ahead of time, a couple at a time
-    const made = new Map<number, Promise<{ pcm: Float32Array; sampleRate: number }>>();
-    const make = (i: number) => {
-      const u = list[i];
-      const kv = u && parseKokoro(u.voice);
-      if (!kv || made.has(i)) return;
-      const pr = synthesize(kv, u.text, rate);
-      pr.catch(() => {});
-      made.set(i, pr);
-    };
+    // every Kokoro line is asked for now, in order: the worker keeps making them while earlier ones play (and lines
+    // prepared when the scene opened are already there)
+    const made = list.map((u) => { const kv = parseKokoro(u.voice); return kv ? synthesize(kv, u.text, rate) : null; });
     try {
       for (let i = 0; i < list.length; i++) {
         if (run !== this.run) return;
-        for (let k = i; k <= i + AHEAD; k++) make(k);
         const u = list[i];
-        if (parseKokoro(u.voice)) {
-          const audio = await made.get(i)!;
+        if (made[i]) {
+          const audio = await made[i]!;
           if (run !== this.run) return;
           this.set({ line: u.key });
           await this.playPcm(audio, run);
@@ -53,7 +43,6 @@ export class Narrator {
           this.set({ line: u.key });
           await this.speakWeb(u, rate, run);
         }
-        made.delete(i);
       }
     } catch (e) {
       if (run === this.run) this.set({ error: e instanceof Error ? e.message : String(e) });
@@ -108,6 +97,7 @@ export class Narrator {
 
   stop() {
     this.run++;
+    settle();
     if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
     if (this.source) { try { this.source.onended?.(new Event("ended")); this.source.stop(); } catch { /* already stopped */ } this.source = null; }
     void this.ctx?.resume();
