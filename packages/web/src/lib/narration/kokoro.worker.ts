@@ -8,6 +8,7 @@ import * as ort from "onnxruntime-web/webgpu";
 import ortWasm from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 import ortMjs from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
 import { phonemes, tokenize } from "./kokoro-text";
+import { patchKokoro } from "./kokoro-patch";
 
 export type KokoroRequest = { id: number; modelUrl: string; device: "webgpu" | "wasm"; tokenizerUrl: string; voiceUrl: string; cache: string; british: boolean; text: string; rate: number };
 export type KokoroReply = { id: number; pcm?: Float32Array; sampleRate?: number; device?: string; error?: string };
@@ -36,7 +37,9 @@ const voices = new Map<string, Promise<Float32Array>>();
 function getSession(r: KokoroRequest) {
   if (!session || session.url !== r.modelUrl || session.device !== r.device) {
     const s = (async () => {
-      const bytes = new Uint8Array(await (await cached(r.cache, r.modelUrl, false)).arrayBuffer());
+      let bytes = new Uint8Array(await (await cached(r.cache, r.modelUrl, false)).arrayBuffer());
+      // one layer comes out wrong on some GPUs: run it as equivalent ops there (the stored model stays as it is)
+      if (r.device === "webgpu") bytes = patchKokoro(bytes);
       return ort.InferenceSession.create(bytes, { executionProviders: [r.device], logSeverityLevel: 3 });
     })();
     session = { url: r.modelUrl, device: r.device, s };
