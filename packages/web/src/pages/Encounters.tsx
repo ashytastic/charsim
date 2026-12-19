@@ -469,7 +469,7 @@ export function MonsterCard({ m }: { m: Monster }) {
   return (
     <div className="mt-2 rounded-md border border-line bg-raised/50 p-2 text-xs">
       <p className="italic text-subtle">{titleCase(m.size)} {m.type}, {m.alignment} · <span className="not-italic">{m.source.book} p. {m.source.page}</span></p>
-      <p className="mt-1">AC {m.ac[0]?.value}{m.ac[0]?.note ? ` (${m.ac[0].note})` : ""} · HP {m.hp.average} ({m.hp.formula}) · Speed {speed}</p>
+      <p className="mt-1">AC {m.ac[0]?.value}{m.ac[0]?.note ? ` (${m.ac[0].note})` : ""} · HP {m.hp.average}{m.hp.formula ? ` (${m.hp.formula})` : ""} · Speed {speed}</p>
       <p className="mt-1 flex flex-wrap gap-x-3">{ABILITIES.map((a) => <span key={a}>{a.toUpperCase()} {m.abilities[a]} ({signed(Math.floor((m.abilities[a] - 10) / 2))})</span>)}</p>
       {entries("Traits", m.traits)}
       {entries("Actions", m.actions)}

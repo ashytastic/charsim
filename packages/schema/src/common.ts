@@ -40,9 +40,9 @@ export const BOOKS = [
   "ERLW", "WGE", "GGR", "TTP", "EGW",
   "HOMEBREW", "UA",
   // published adventures (5e/Campaign): keyed encounters, random tables, their own stat blocks, maps
-  "LMOP", "HOTDQ", "ROT", "SKT", "TOA", "WDH",
+  "LMOP", "HOTDQ", "ROT", "SKT", "TOA", "WDH", "IDROTF",
 ] as const;
-export const ADVENTURE_BOOKS: readonly string[] = ["LMOP", "HOTDQ", "ROT", "SKT", "TOA", "WDH"];
+export const ADVENTURE_BOOKS: readonly string[] = ["LMOP", "HOTDQ", "ROT", "SKT", "TOA", "WDH", "IDROTF"];
 export const Book = z.enum(BOOKS);
 export type Book = z.infer<typeof Book>;
 
