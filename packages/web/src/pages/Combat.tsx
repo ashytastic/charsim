@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  normalizeSettings, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
+  normalizeSettings, fateTriggers, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
 } from "@dnd/engine";
 import { CONDITIONS, DAMAGE_TYPES, type Monster, type StatEntry } from "@dnd/schema";
@@ -21,6 +21,7 @@ import { MonsterCard } from "./Encounters";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { TurnPanel, damageText, type RollMode, type RollOpts } from "./CombatTurn";
 import { AiTurn, battleMapOf, saveMapTokens } from "./AiTurn";
+import { FateAlerts, useFate, type FateTriggerWithIds } from "./Fate";
 import { useCampaignMaps } from "../components/MapView";
 import { tokensOf } from "../components/BattleGrid";
 
@@ -35,7 +36,7 @@ type Roll = {
   attack?: { total: number; d20: number; other?: number; crit: boolean; miss: boolean };
   save?: MonsterSave;
 };
-type PcView = { name: string; d: Derived; hp: number; temp: number; conditions: string[]; init?: number };
+type PcView = { name: string; d: Derived; hp: number; temp: number; conditions: string[]; init?: number; death: { ok: number; fail: number } };
 
 export default function Combat() {
   const { id = "", eid = "" } = useParams();
@@ -84,7 +85,7 @@ export default function Combat() {
       if (!ch.complete) return undefined;
       const d = derive(ch, content);
       const turn = ch.play.turn;
-      const view: PcView = { name: c.name, d, hp: Math.min(ch.play.hp ?? d.hp.max, d.hp.max), temp: ch.play.tempHp ?? 0, conditions: ch.play.conditions ?? [], init: turn?.active ? turn.init : undefined };
+      const view: PcView = { name: c.name, d, hp: Math.min(ch.play.hp ?? d.hp.max, d.hp.max), temp: ch.play.tempHp ?? 0, conditions: ch.play.conditions ?? [], init: turn?.active ? turn.init : undefined, death: ch.play.deathSaves ?? { ok: 0, fail: 0 } };
       return [c.id, view] as const;
     }).filter((x): x is NonNullable<typeof x> => !!x));
   }, [characters.data, content]);
@@ -131,6 +132,8 @@ export default function Combat() {
 
   // the battle map this fight is on (tokens linked to its creatures): the monster AI plans on it
   const maps = useCampaignMaps(id);
+  const leniency = normalizeSettings(campaign.data?.settings).leniency;
+  const fate = useFate(id, leniency);
   const battleMap = battleMapOf(maps.data, state);
   // a creature's movement starts afresh on its turn
   useEffect(() => {
@@ -216,6 +219,19 @@ export default function Combat() {
     if (pcs.length) void sendRoll(r, pcs);
     else setRolls((x) => x.filter((y) => y.key !== r.key));
   };
+  // fate (leniency gentle or kind): a dead character, or the party about to fall
+  const fatePcs = state.combatants.filter((c) => c.kind === "pc" && !c.out && c.character && party.has(c.character)).map((c) => {
+    const p = party.get(c.character!)!;
+    return { id: c.character!, name: p.name, hp: p.hp, maxHp: p.d.hp.max, deathFail: p.death.fail, deathOk: p.death.ok };
+  });
+  const fateFoes = state.combatants.filter((c) => c.kind === "monster").map((c) => {
+    const m = c.monster ? byId.get(c.monster) : undefined;
+    return { name: c.name, hp: c.hp ?? 0, out: c.out, threat: Math.max(4, ...(m?.actions ?? []).map((e) => (e.attack?.damage ?? []).reduce((t, d) => t + d.average, 0))) };
+  });
+  const fateCheck = leniency === "off" || !state.round || !fate.data ? null : fateTriggers(fatePcs, fateFoes, eid, fate.data.dismissed);
+  const fateFound: FateTriggerWithIds[] = (fateCheck?.triggers ?? []).map((t) => ({ ...t, downIds: fatePcs.filter((p) => p.hp <= 0).map((p) => p.id) }));
+  // a character who died and lives again can be offered fate again: FateAlerts forgets the old dismissal
+  const fateForget = fateCheck && fate.data ? (fate.data.dismissed ?? []).filter((k) => !fateCheck.dismissed.includes(k)) : [];
   // who rolls can be aimed at: characters in the party (their sheets resolve it) and monsters (resolved here)
   const live = list.filter((c) => !c.out && (c.kind === "monster" || (c.kind === "pc" && !!c.character && party.has(c.character))));
   const outside = [...party.entries()].filter(([cid]) => !state.combatants.some((c) => c.character === cid));
@@ -248,6 +264,7 @@ export default function Combat() {
         )}
       </Card>
 
+      <FateAlerts campaignId={id} fate={fate} triggers={fateFound} forget={fateForget} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
       {state.round > 0 && active?.kind === "monster" && active.monster && byId.has(active.monster) && (
         <AiTurn key={`${active.uid}:${state.round}`} campaignId={id} qc={qc} map={battleMap} state={state} active={active} monster={byId.get(active.monster)!} byId={byId} party={party}
           diagonals={normalizeSettings(campaign.data.settings).diagonals} leniency={normalizeSettings(campaign.data.settings).leniency}

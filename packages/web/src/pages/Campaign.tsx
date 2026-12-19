@@ -61,6 +61,7 @@ export default function Campaign() {
         {(isDm || profile.data?.is_admin) && (
           <>
             <Link to={`/campaign/${id}/encounters`} className="text-accent hover:underline">Encounters</Link>
+            <Link to={`/campaign/${id}/fate`} className="text-accent hover:underline">Fate</Link>
             <Link to={`/campaign/${id}/homebrew`} className="text-accent hover:underline">Homebrew items</Link>
             <Link to={`/campaign/${id}/settings`} className="text-accent hover:underline">Campaign settings</Link>
           </>

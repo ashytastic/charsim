@@ -9,7 +9,27 @@ export type Database = {
   }
   "public": {
           Tables: {
-            "campaign_maps": {
+            "campaign_fate": {
+                  Row: {
+                    "campaign_id": string,"data": NonNullable<Json>,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "campaign_id": string,"data"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Update: {
+                    "campaign_id"?: string,"data"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "campaign_fate_campaign_id_fkey"
+      columns: ["campaign_id"]
+isOneToOne: true
+      referencedRelation: "campaigns"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"campaign_maps": {
                   Row: {
                     "bucket": string,"campaign_id": string,"created_at": string,"created_by": string,"fog": boolean,"grid": Json | null,"height": number,"id": string,"image": string,"name": string,"revealed": NonNullable<Json>,"shared": boolean,"tokens": NonNullable<Json>,"updated_at": string,"width": number
                   }

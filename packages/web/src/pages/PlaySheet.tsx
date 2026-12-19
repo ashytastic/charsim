@@ -174,12 +174,24 @@ function takeDamage(p: Proto, n: number, { d, fv, dice }: HpCtx): HpResult {
   }
   return {
     lines,
-    apply: (x) => { const y = { ...x, form: hp === 0 ? undefined : form, temp: x.temp - fromTemp, hp, death: x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death }; return endConc || (hp === 0 && x.concentration) ? dropConc(y) : y; },
+    apply: (x) => {
+      // instant death (PHB p. 197) is kept as three failed death saves: dead, as far as the sheet and the DM's tracker know
+      const instant = x.hp > 0 && x.hp - rest <= 0 && rest - x.hp >= d.hp.max;
+      const death = instant ? { ok: 0, fail: 3 } : x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death;
+      const y = { ...x, form: hp === 0 ? undefined : form, temp: x.temp - fromTemp, hp, death };
+      return endConc || (hp === 0 && x.concentration) ? dropConc(y) : y;
+    },
   };
 }
 
-/** Healing: a Wild Shape form heals first; your own hit points reset death saves. */
-function takeHealing(p: Proto, n: number, { d, fv }: HpCtx): HpResult {
+/**
+ * Healing: a Wild Shape form heals first; your own hit points reset death saves. A dead character (three failed death
+ * saves) isn't healed: only the DM's fate system brings them back (`fate`: "revive" heals them, "stabilize" leaves them
+ * stable at 0 hit points).
+ */
+function takeHealing(p: Proto, n: number, { d, fv }: HpCtx, fate?: "revive" | "stabilize"): HpResult {
+  if (fate === "stabilize") return { lines: [info("Fate", "You cling to life: stable at 0 hit points")], apply: (x) => ({ ...x, hp: 0, death: { ok: 3, fail: 0 } }) };
+  if (p.death.fail >= 3 && !fate) return { lines: [info("Dead", "Healing has no effect on the dead")], apply: (x) => x };
   if (p.form && fv) return {
     lines: [info(`${fv.name} form healed`, `${n} · ${Math.min(fv.hpMax, p.form.hp + n)}/${fv.hpMax} HP`)],
     apply: (x) => (x.form ? { ...x, form: { ...x.form, hp: Math.min(fv.hpMax, x.form.hp + n) } } : x),
@@ -197,13 +209,15 @@ type HpEvent = {
   attack?: { total: number; crit: boolean };
   /** Spells and magic weapons (monsters' "nonmagical attacks" resistances don't apply). */
   magical?: boolean;
+  /** The DM's fate system: "revive" heals even the dead, "stabilize" leaves the character stable at 0 hit points. */
+  fate?: "revive" | "stabilize";
 };
 const sumParts = (e: HpEvent) => e.parts.reduce((n, x) => n + x.amount, 0);
 
 /** Apply a spell to this character: the attack against its AC or its own saving throw, then resistances (PHB p. 197), then the damage. */
 function hpOutcome(ev: HpEvent, p: Proto, ctx: HpCtx): HpResult {
   const { d, fv, dice } = ctx;
-  if (ev.kind === "healing") return takeHealing(p, ev.full ? (fv ? fv.hpMax : d.hp.max) : sumParts(ev), ctx);
+  if (ev.kind === "healing") return takeHealing(p, ev.full ? (fv ? fv.hpMax : d.hp.max) : sumParts(ev), ctx, ev.fate);
   const lines: Line[] = [];
   let parts = ev.parts.map((x) => ({ ...x }));
   if (ev.attack) {
@@ -1363,6 +1377,8 @@ function Actions({ d, base, data, p, setP, setPlay, dice, content, edit, aim }: 
     return r.regained.map((g) => info(g.name, `+${g.back} charge${g.back === 1 ? "" : "s"} · ${g.left}/${g.max}`));
   };
   const longRest = () => {
+    // PHB p. 186: a character needs at least 1 hit point at the start of a long rest to gain its benefits
+    if (p.hp === 0) return dice.toast("Long rest", [info(p.death.fail >= 3 ? "Dead" : "At 0 hit points", p.death.fail >= 3 ? "The dead don't rest" : "You need at least 1 hit point to gain a long rest's benefits")]);
     restore("long");
     const charged = dawn();
     setP((x) => {
