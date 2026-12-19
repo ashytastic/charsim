@@ -11,14 +11,14 @@ export type Database = {
           Tables: {
             "campaign_maps": {
                   Row: {
-                    "bucket": string,"campaign_id": string,"created_at": string,"created_by": string,"fog": boolean,"height": number,"id": string,"image": string,"name": string,"revealed": NonNullable<Json>,"shared": boolean,"updated_at": string,"width": number
+                    "bucket": string,"campaign_id": string,"created_at": string,"created_by": string,"fog": boolean,"grid": Json | null,"height": number,"id": string,"image": string,"name": string,"revealed": NonNullable<Json>,"shared": boolean,"tokens": NonNullable<Json>,"updated_at": string,"width": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "bucket": string,"campaign_id": string,"created_at"?: string,"created_by"?: string,"fog"?: boolean,"height": number,"id"?: string,"image": string,"name": string,"revealed"?: NonNullable<Json>,"shared"?: boolean,"updated_at"?: string,"width": number
+                    "bucket": string,"campaign_id": string,"created_at"?: string,"created_by"?: string,"fog"?: boolean,"grid"?: Json | null,"height": number,"id"?: string,"image": string,"name": string,"revealed"?: NonNullable<Json>,"shared"?: boolean,"tokens"?: NonNullable<Json>,"updated_at"?: string,"width": number
                   }
                   Update: {
-                    "bucket"?: string,"campaign_id"?: string,"created_at"?: string,"created_by"?: string,"fog"?: boolean,"height"?: number,"id"?: string,"image"?: string,"name"?: string,"revealed"?: NonNullable<Json>,"shared"?: boolean,"updated_at"?: string,"width"?: number
+                    "bucket"?: string,"campaign_id"?: string,"created_at"?: string,"created_by"?: string,"fog"?: boolean,"grid"?: Json | null,"height"?: number,"id"?: string,"image"?: string,"name"?: string,"revealed"?: NonNullable<Json>,"shared"?: boolean,"tokens"?: NonNullable<Json>,"updated_at"?: string,"width"?: number
                   }
                   Relationships: [
                     {

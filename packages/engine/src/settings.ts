@@ -22,6 +22,8 @@ export type CampaignSettings = {
   hpMethod: HpMethod;
   /** The published adventure being played (an adventures id, e.g. "lost-mine-of-phandelver"): its encounters and maps. */
   adventure?: string;
+  /** Battle grid diagonals (DMG p. 252): "5" every diagonal 5 ft (PHB p. 192), "5-10" alternating 5 and 10 ft. */
+  diagonals: "5" | "5-10";
 };
 
 export const DEFAULT_SETTINGS: CampaignSettings = {
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: CampaignSettings = {
   startingLevel: 1,
   startingEquipment: "either",
   hpMethod: "either",
+  diagonals: "5",
 };
 
 export function normalizeSettings(raw: unknown): CampaignSettings {
@@ -45,6 +48,7 @@ export function normalizeSettings(raw: unknown): CampaignSettings {
   merged.startingLevel = Math.min(20, Math.max(1, Math.round(Number(merged.startingLevel) || 1)));
   if (!Array.isArray(merged.abilityMethods) || merged.abilityMethods.length === 0) merged.abilityMethods = DEFAULT_SETTINGS.abilityMethods;
   if (!Array.isArray(merged.books)) merged.books = [];
+  if (merged.diagonals !== "5-10") merged.diagonals = "5";
   return merged;
 }
 

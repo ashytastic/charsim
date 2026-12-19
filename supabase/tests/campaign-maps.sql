@@ -32,12 +32,25 @@ begin
   update public.campaign_maps set revealed = '[[0,0,0.5,0.5]]' where id = m2;
   get diagnostics n = row_count;
   assert n = 1, 'DM reveals an area'; passed := passed + 1;
+  update public.campaign_maps set grid = '{"cols":2,"rows":1,"x0":0,"y0":0,"cell":50,"terrain":".#"}',
+    tokens = '[{"uid":"t1","name":"Goblin","x":0,"y":0,"size":"small","side":"monster"}]' where id = m2;
+  get diagnostics n = row_count;
+  assert n = 1, 'DM sets a grid and tokens'; passed := passed + 1;
+  begin
+    update public.campaign_maps set tokens = '{"not":"a list"}' where id = m2;
+    raise exception 'tokens that are not a list accepted';
+  exception when check_violation then passed := passed + 1;
+  end;
   reset role;
 
   perform set_config('request.jwt.claims', json_build_object('sub', p, 'role', 'authenticated')::text, true);
   set local role authenticated;
   assert (select count(*) from public.campaign_maps) = 1, 'player sees only the shared map'; passed := passed + 1;
   assert (select revealed -> 0 ->> 2 from public.campaign_maps where id = m2) = '0.5', 'player sees the revealed areas'; passed := passed + 1;
+  assert (select tokens -> 0 ->> 'name' from public.campaign_maps where id = m2) = 'Goblin', 'player sees the tokens'; passed := passed + 1;
+  update public.campaign_maps set tokens = '[]' where id = m2;
+  get diagnostics n = row_count;
+  assert n = 0, 'player moved the tokens'; passed := passed + 1;
   update public.campaign_maps set revealed = '[[0,0,1,1]]' where id = m2;
   get diagnostics n = row_count;
   assert n = 0, 'player uncovered the map'; passed := passed + 1;

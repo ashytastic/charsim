@@ -12,6 +12,11 @@ import { useAdventures } from "../lib/content";
 import { supabase, must } from "../lib/supabase";
 import { Badge, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { MapView, useCampaignMaps, type MapPatch, type MapRow } from "../components/MapView";
+import type { GridSpec } from "../components/BattleGrid";
+import BATTLEMAPS from "../lib/battlemaps.json";
+
+/** The user's free-use battlemaps (data/scripts/build/battlemaps.py): image in the private bucket, grid + starting terrain. */
+const BATTLE_MAPS = BATTLEMAPS as { id: string; name: string; width: number; height: number; grid: GridSpec }[];
 
 export default function Maps() {
   const { id = "" } = useParams();
@@ -42,6 +47,14 @@ export default function Maps() {
     setBusy(false);
     await refresh();
   };
+  const addBattleMap = (bid: string) => {
+    const b = BATTLE_MAPS.find((x) => x.id === bid)!;
+    void run(async () => {
+      const r = await supabase.from("campaign_maps").insert({ campaign_id: id, name: b.name, bucket: "adventure-maps", image: `battlemaps/${b.id}.webp`, width: b.width, height: b.height, fog: false, grid: b.grid }).select("id").single();
+      if (r.data) setSel(r.data.id);
+      return r;
+    });
+  };
   const addAdventureMap = (mid: string) => {
     const am = adventure!.maps.find((m) => m.id === mid)!;
     void run(async () => {
@@ -69,7 +82,9 @@ export default function Maps() {
     });
   };
   const patch = (m: MapRow, p: MapPatch) => {
-    // show the change at once; realtime brings everyone else's copy up to date
+    // show the change at once; realtime brings everyone else's copy up to date. A refetch already on its way holds the
+    // row as it was before this change: cancel it, or it lands after this update and the next edit builds on old data.
+    void qc.cancelQueries({ queryKey: ["campaign-maps", id] });
     qc.setQueryData<MapRow[]>(["campaign-maps", id], (rows) => rows?.map((r) => (r.id === m.id ? { ...r, ...p } as MapRow : r)));
     void run(async () => await supabase.from("campaign_maps").update(p as never).eq("id", m.id));
   };
@@ -108,6 +123,10 @@ export default function Maps() {
                   {missing.map((am) => <option key={am.id} value={am.id}>{am.name} (p. {am.page})</option>)}
                 </Select>
               )}
+              <Select aria-label="Add a battle map" value="" disabled={busy} onChange={(ev) => ev.target.value && addBattleMap(ev.target.value)}>
+                <option value="">Add a battle map with a grid…</option>
+                {BATTLE_MAPS.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.grid.cols} × {b.grid.rows} squares)</option>)}
+              </Select>
               <label className="block text-sm">
                 <span className="text-muted">Upload your own map (PNG, JPEG or WebP, up to 10 MB)</span>
                 <input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload a map" disabled={busy} className="mt-1 block w-full text-xs"
@@ -117,7 +136,7 @@ export default function Maps() {
             </div>
           )}
         </Card>
-        {current ? <MapView key={current.id} m={current} isDm={isDm} busy={busy} patch={(p) => patch(current, p)} remove={() => remove(current)} /> : <Card><p className="text-sm text-muted">No map to show.</p></Card>}
+        {current ? <MapView key={current.id} m={current} isDm={isDm} busy={busy} diagonals={normalizeSettings(campaign.data.settings).diagonals} patch={(p) => patch(current, p)} remove={() => remove(current)} /> : <Card><p className="text-sm text-muted">No map to show.</p></Card>}
       </div>
     </div>
   );

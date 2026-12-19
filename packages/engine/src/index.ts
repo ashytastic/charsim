@@ -13,3 +13,4 @@ export * from "./life.ts";
 export * from "./names.ts";
 export * from "./combat.ts";
 export * from "./monster-turn.ts";
+export * from "./grid.ts";

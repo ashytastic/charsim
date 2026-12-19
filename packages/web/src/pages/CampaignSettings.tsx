@@ -77,6 +77,14 @@ export default function CampaignSettings() {
         <p className="mt-1 text-xs text-muted">Its keyed encounters and random tables appear in the encounter generator, and its maps on the Maps page.</p>
       </Card>
 
+      <Card title="Battle grid">
+        <Select label="Moving diagonally" value={cur.diagonals} onChange={(ev) => set({ diagonals: ev.target.value === "5-10" ? "5-10" : "5" })}>
+          <option value="5">Every square 5 feet (Player's Handbook)</option>
+          <option value="5-10">Alternate 5 and 10 feet (Dungeon Master's Guide variant)</option>
+        </Select>
+        <p className="mt-1 text-xs text-muted">Used for walking distance, reach and range on battle maps.</p>
+      </Card>
+
       <Card title="Character creation">
         <div className="space-y-3">
           <div>
