@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
+  addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
 } from "@dnd/engine";
 import { CONDITIONS, DAMAGE_TYPES, type Monster, type StatEntry } from "@dnd/schema";
@@ -19,11 +19,16 @@ import { cryptoRng } from "../lib/dice";
 import type { Json } from "../lib/database.types";
 import { MonsterCard } from "./Encounters";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
+import { TurnPanel, damageText, type RollMode, type RollOpts } from "./CombatTurn";
 
 type EncounterData = { party?: string[]; groups?: Group[]; combat?: CombatState } & Record<string, unknown>;
 /** A monster roll waiting to be sent to player sheets. */
 type Roll = {
   key: number; from: string; name: string; parts: RolledPart[];
+  /** Who rolled it, who it's aimed at (picked in the turn panel), and whether resistances to nonmagical attacks apply. */
+  fromUid?: string; target?: string; magical?: boolean;
+  /** The attack's saving-throw rider, rolled as its own save once the attack hits. */
+  rider?: MonsterSave;
   attack?: { total: number; d20: number; other?: number; crit: boolean; miss: boolean };
   save?: MonsterSave;
 };
@@ -157,18 +162,48 @@ export default function Combat() {
     void qc.invalidateQueries({ queryKey: ["hp-pending", id] });
   };
   /** Roll a monster's attack or save effect, spending recharge abilities and legendary actions. */
-  const roll = (c: Combatant, e: StatEntry, mode: "normal" | "advantage" | "disadvantage", legendaryCost?: number) => {
+  const roll = (c: Combatant, e: StatEntry, mode: RollMode, legendaryCost?: number, opts: RollOpts = {}) => {
     set((s) => updateCombatant(s, c.uid, (x) => useAbility(x, e.name, legendaryCost)));
     const key = Date.now() + Math.random();
+    const base = { key, from: c.name, fromUid: c.uid, ...(opts.target ? { target: opts.target } : {}) };
     if (e.attack) {
+      // only the chosen alternative ("or … with two hands"); a saving-throw rider is rolled separately
+      const hit = hitDamage(e), option = hit.options[Math.min(opts.option ?? 0, hit.options.length - 1)]!;
       const extra = effectDice(c, "attack", cryptoRng);
-      const a = rollMonsterAttack(e.attack, cryptoRng, mode, extra.total);
-      setRolls((x) => [{ key, from: c.name, name: `${e.name}${extra.text ? ` (to hit${extra.text})` : ""}`, parts: a.miss ? [] : a.parts, attack: a }, ...x].slice(0, 12));
+      const a = rollMonsterAttack({ toHit: e.attack.toHit, damage: option.parts }, cryptoRng, mode, extra.total);
+      const name = `${e.name}${option.label ? ` (${option.label})` : ""}${extra.text ? ` (to hit${extra.text})` : ""}`;
+      setRolls((x) => [{ ...base, name, parts: a.miss ? [] : a.parts, attack: a, magical: e.attack!.kind.includes("spell"), ...(hit.rider && e.save ? { rider: e.save as MonsterSave } : {}) }, ...x].slice(0, 20));
     } else if (e.save) {
-      setRolls((x) => [{ key, from: c.name, name: e.name, parts: rollDamage(e.save!.damage ?? [], cryptoRng), save: e.save as MonsterSave }, ...x].slice(0, 12));
+      setRolls((x) => [{ ...base, name: e.name, parts: rollDamage(e.save!.damage ?? [], cryptoRng), save: e.save as MonsterSave, magical: true }, ...x].slice(0, 20));
     }
   };
-  const inFight = state.combatants.filter((c) => c.kind === "pc" && c.character && party.has(c.character) && !c.out);
+  /** An attack's rider: the target's saving throw, as its own roll. */
+  const rollRider = (r: Roll, target?: string) => {
+    const save = r.rider!;
+    setRolls((x) => [{ key: Date.now() + Math.random(), from: r.from, fromUid: r.fromUid, ...(target ? { target } : {}), name: `${r.name.replace(/ \(.*$/, "")}: rider`, parts: rollDamage(save.damage ?? [], cryptoRng), save, magical: true }, ...x].slice(0, 20));
+  };
+  /** An action that doesn't roll (Nimble Escape, Frightful Presence…): logged, recharge and legendary actions spent. */
+  const useAction = (c: Combatant, e: StatEntry, legendaryCost?: number) =>
+    set((s) => { const n = updateCombatant(s, c.uid, (x) => useAbility(x, e.name, legendaryCost)); return { ...n, log: [...(n.log ?? []), `${c.name} uses ${e.name}`].slice(-50) }; });
+  /** Resolve a roll: characters' sheets get it (they check AC or roll the save); monsters take it here. */
+  const resolve = (r: Roll, uids: string[]) => {
+    const picked = uids.map((u) => state.combatants.find((c) => c.uid === u)).filter((c): c is Combatant => !!c);
+    const pcs = picked.filter((c) => c.kind === "pc" && c.character).map((c) => c.character!);
+    const mons = picked.filter((c) => c.kind === "monster");
+    if (mons.length) {
+      const ev: CombatHpEvent = {
+        kind: "damage", spell: r.name, parts: r.parts.map((p) => ({ amount: p.amount, type: p.type })), magical: !!r.magical,
+        ...(r.attack ? { attack: { total: r.attack.miss ? -1 : r.attack.total, crit: r.attack.crit } } : {}),
+        ...(r.save ? { save: { ability: r.save.ability, dc: r.save.dc, half: !!r.save.half } } : {}),
+      };
+      set((s) => mons.reduce((acc, m) => applyCombatEvent(acc, m.uid, ev, byId, cryptoRng, r.from), s));
+      setNote(`${r.from}'s ${r.name} against ${mons.map((m) => m.name).join(", ")}: see the log.`);
+    }
+    if (pcs.length) void sendRoll(r, pcs);
+    else setRolls((x) => x.filter((y) => y.key !== r.key));
+  };
+  // who rolls can be aimed at: characters in the party (their sheets resolve it) and monsters (resolved here)
+  const live = list.filter((c) => !c.out && (c.kind === "monster" || (c.kind === "pc" && !!c.character && party.has(c.character))));
   const outside = [...party.entries()].filter(([cid]) => !state.combatants.some((c) => c.character === cid));
   const monsterOptions = (monsters.data ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
 
@@ -199,10 +234,15 @@ export default function Combat() {
         )}
       </Card>
 
+      {state.round > 0 && active && (
+        <TurnPanel key={active.uid} c={active} m={active.monster ? byId.get(active.monster) : undefined} others={live} monsterOf={(c) => (c.monster ? byId.get(c.monster) : undefined)}
+          roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} use={useAction} sheet={active.character ? `/character/${active.character}/play` : undefined} />
+      )}
+
       {rolls.length > 0 && (
         <Card title="Monster rolls" actions={<Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => setRolls([])}>Clear</Button>}>
           <ul className="space-y-2" aria-label="Monster rolls">
-            {rolls.map((r) => <RollRow key={r.key} r={r} targets={inFight} send={(t) => void sendRoll(r, t)} dismiss={() => setRolls((x) => x.filter((y) => y.key !== r.key))} />)}
+            {rolls.map((r) => <RollRow key={r.key} r={r} targets={live.filter((c) => c.uid !== r.fromUid)} send={(t) => resolve(r, t)} rider={r.rider ? (t) => rollRider(r, t) : undefined} dismiss={() => setRolls((x) => x.filter((y) => y.key !== r.key))} />)}
           </ul>
         </Card>
       )}
@@ -217,7 +257,7 @@ export default function Combat() {
                 <Row key={c.uid} c={c} pc={pc} m={m} active={c.uid === state.active} open={open === c.uid} toggle={() => setOpen(open === c.uid ? null : c.uid)}
                   pendingHp={pendingFor(c.character)} set={(fn) => set((s) => updateCombatant(s, c.uid, fn))} remove={() => set((s) => removeCombatant(s, c.uid))}
                   sendHp={(kind, n, type) => void sendHp(c, kind, n, type)} sheet={c.character ? `/character/${c.character}/play` : undefined}
-                  roll={(e, mode, cost) => roll(c, e, mode, cost)} />
+                  roll={(e, mode, cost, opts) => roll(c, e, mode, cost, opts)} />
               );
             })}
           </ul>
@@ -251,7 +291,6 @@ export default function Combat() {
   );
 }
 
-type RollMode = "normal" | "advantage" | "disadvantage";
 const ABIL_NAME: Record<string, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 const partsText = (parts: RolledPart[]) => parts.map((p) => `${p.amount} ${p.type}`).join(" + ");
 
@@ -269,7 +308,8 @@ function Pips({ label, max, used, set }: { label: string; max: number; used: num
 }
 
 /** A monster's entries that roll: attacks, and saves (with or without damage). */
-function MonsterActions({ c, m, roll, set }: { c: Combatant; m: Monster; roll: (e: StatEntry, mode: RollMode, cost?: number) => void; set: (fn: (c: Combatant) => Combatant) => void }) {
+function MonsterActions({ c, m, roll, set }: { c: Combatant; m: Monster; roll: (e: StatEntry, mode: RollMode, cost?: number, opts?: RollOpts) => void; set: (fn: (c: Combatant) => Combatant) => void }) {
+  const [options, setOptions] = useState<Record<string, number>>({});
   const lists: [string, StatEntry[], boolean][] = [["Actions", m.actions, false], ["Traits", m.traits, false], ["Reactions", m.reactions, false], ["Legendary actions", m.legendary?.actions ?? [], true]];
   const rows = lists.flatMap(([label, list, legendary]) => list.filter((e) => e.attack || e.save || e.usage?.recharge).map((e) => ({ label, e, legendary })));
   if (!rows.length) return null;
@@ -286,14 +326,24 @@ function MonsterActions({ c, m, roll, set }: { c: Combatant; m: Monster; roll: (
             {e.usage?.recharge && (spent
               ? <button type="button" className="rounded-full bg-amber-500/20 px-2 text-amber-700 dark:text-amber-300" title="Mark as recharged" onClick={() => set((x) => ({ ...x, spent: x.spent?.filter((y) => y !== e.name) }))}>spent (recharge {e.usage.recharge}–6) ×</button>
               : <span className="text-subtle">recharge {e.usage.recharge}–6</span>)}
-            {e.attack && <span className="text-subtle">{signed(e.attack.toHit)} to hit, {e.attack.damage.map((d) => `${d.dice ?? d.average} ${d.type}`).join(" + ")}</span>}
+            {e.attack && (() => {
+              const h = hitDamage(e), o = options[e.name] ?? 0;
+              return <>
+                <span className="text-subtle">{signed(e.attack.toHit)} to hit, {damageText(h.options[o]!.parts)}{h.rider && e.save ? `, then DC ${e.save.dc} ${ABIL_NAME[e.save.ability]}` : ""}</span>
+                {h.options.length > 1 && (
+                  <select aria-label={`${e.name} damage for ${c.name}`} value={o} onChange={(ev) => setOptions({ ...options, [e.name]: Number(ev.target.value) })} className="rounded-md border border-line bg-surface px-1 py-0.5 text-xs">
+                    {h.options.map((x, i) => <option key={x.label} value={i}>{x.label}</option>)}
+                  </select>
+                )}
+              </>;
+            })()}
             {e.save && <span className="text-subtle">DC {e.save.dc} {ABIL_NAME[e.save.ability]}{e.save.damage ? `, ${e.save.damage.map((d) => `${d.dice ?? d.average} ${d.type}`).join(" + ")}${e.save.half ? " (half on a save)" : ""}` : ""}</span>}
             {(e.attack || e.save) && (
               <span className="flex gap-1">
-                <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={spent || !!noLegendary} aria-label={`Roll ${e.name} for ${c.name}`} onClick={() => roll(e, "normal", cost)}>Roll</Button>
+                <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={spent || !!noLegendary} aria-label={`Roll ${e.name} for ${c.name}`} onClick={() => roll(e, "normal", cost, { option: options[e.name] ?? 0 })}>Roll</Button>
                 {e.attack && <>
-                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={spent || !!noLegendary} title="Advantage" onClick={() => roll(e, "advantage", cost)}>Adv</Button>
-                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={spent || !!noLegendary} title="Disadvantage" onClick={() => roll(e, "disadvantage", cost)}>Dis</Button>
+                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={spent || !!noLegendary} title="Advantage" onClick={() => roll(e, "advantage", cost, { option: options[e.name] ?? 0 })}>Adv</Button>
+                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={spent || !!noLegendary} title="Disadvantage" onClick={() => roll(e, "disadvantage", cost, { option: options[e.name] ?? 0 })}>Dis</Button>
                 </>}
               </span>
             )}
@@ -305,33 +355,45 @@ function MonsterActions({ c, m, roll, set }: { c: Combatant; m: Monster; roll: (
 }
 
 /** A rolled monster attack or save, sent to the characters it targets. */
-function RollRow({ r, targets, send, dismiss }: { r: Roll; targets: Combatant[]; send: (characterIds: string[]) => void; dismiss: () => void }) {
-  const [picked, setPicked] = useState<string[]>([]);
+function RollRow({ r, targets, send, rider, dismiss }: {
+  r: Roll; targets: Combatant[]; send: (uids: string[]) => void; rider?: (target?: string) => void; dismiss: () => void;
+}) {
+  const [picked, setPicked] = useState<string[]>(r.target && targets.some((t) => t.uid === r.target) ? [r.target] : []);
   const a = r.attack;
   const head = a
     ? `${a.total} to hit (d20: ${a.d20}${a.other !== undefined ? `, other ${a.other}` : ""})${a.crit ? " · critical hit" : ""}${a.miss ? " · natural 1: misses" : ""}`
     : `DC ${r.save!.dc} ${ABIL_NAME[r.save!.ability]} save`;
   const dmg = r.parts.length ? `${partsText(r.parts)} damage${r.save?.half ? " (half on a save)" : ""}` : r.save ? "no damage: apply the effect by hand" : "";
-  const canSend = r.parts.length > 0 && targets.length > 0;
+  // characters need damage to send; a monster can also just roll a save against an effect
+  const usable = targets.filter((t) => r.parts.length > 0 || (t.kind === "monster" && !!r.save));
+  const pickedKinds = new Set(usable.filter((t) => picked.includes(t.uid)).map((t) => t.kind));
+  const go = pickedKinds.has("pc") && pickedKinds.has("monster") ? "Send / resolve" : pickedKinds.has("monster") ? "Resolve here" : `Send to sheet${picked.length > 1 ? "s" : ""}`;
+  const hit = a && !a.miss;
   return (
     <li className="rounded-md border border-line p-2 text-sm" aria-label={`${r.from}: ${r.name}`}>
       <div className="flex flex-wrap items-center gap-x-2">
         <strong>{r.from}: {r.name}</strong>
         <span>{head}</span>
         {dmg && <span className="text-muted">· {dmg}</span>}
+        {r.rider && hit && (
+          <Button variant="secondary" className="px-2 py-0.5 text-xs" title="If the attack hits, the target makes this saving throw" onClick={() => rider?.(picked[0] ?? r.target)}>
+            On a hit: DC {r.rider.dc} {ABIL_NAME[r.rider.ability]} save{r.rider.damage?.length ? ` (${damageText(r.rider.damage)})` : ""}
+          </Button>
+        )}
         <Button variant="ghost" className="ml-auto px-2 py-0.5 text-xs" onClick={dismiss}>Dismiss</Button>
       </div>
-      {canSend && (
+      {usable.length > 0 && (
         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
           <span className="text-subtle">{a ? "Target:" : "Targets:"}</span>
-          {targets.map((t) => (
+          {usable.map((t) => (
             <label key={t.uid} className="flex items-center gap-1">
-              <input type={a ? "radio" : "checkbox"} name={`roll-${r.key}`} checked={picked.includes(t.character!)}
-                onChange={(e) => setPicked(a ? [t.character!] : e.target.checked ? [...picked, t.character!] : picked.filter((x) => x !== t.character))} />
-              {t.name}
+              <input type={a ? "radio" : "checkbox"} name={`roll-${r.key}`} checked={picked.includes(t.uid)}
+                onChange={(e) => setPicked(a ? [t.uid] : e.target.checked ? [...picked, t.uid] : picked.filter((x) => x !== t.uid))} />
+              {t.name}{t.kind === "monster" && t.ac !== undefined ? <span className="text-subtle"> (AC {t.ac})</span> : null}
             </label>
           ))}
-          <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={!picked.length} onClick={() => send(picked)}>Send to sheet{picked.length > 1 ? "s" : ""}</Button>
+          <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={!pickedKinds.size} onClick={() => send(picked)}
+            title="Characters: their sheet checks the attack or rolls the save. Monsters: checked against AC or their save here, with resistances.">{go}</Button>
         </div>
       )}
     </li>
@@ -341,7 +403,7 @@ function RollRow({ r, targets, send, dismiss }: { r: Roll; targets: Combatant[];
 function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, sheet, roll }: {
   c: Combatant; pc?: PcView; m?: Monster; active: boolean; open: boolean; toggle: () => void;
   pendingHp: number; set: (fn: (c: Combatant) => Combatant) => void; remove: () => void; sendHp: (kind: "damage" | "healing", n: number, type?: string) => void; sheet?: string;
-  roll: (e: StatEntry, mode: RollMode, cost?: number) => void;
+  roll: (e: StatEntry, mode: RollMode, cost?: number, opts?: RollOpts) => void;
 }) {
   const [rounds, setRounds] = useState("");
   const [amt, setAmt] = useState("");
