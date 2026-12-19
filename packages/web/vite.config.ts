@@ -6,4 +6,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   base: process.env.BASE_PATH || "/",
   plugins: [react(), tailwindcss()],
+  // narration: the Piper worker imports ONNX Runtime and loads its WASM itself
+  worker: { format: "es" },
+  optimizeDeps: { exclude: ["onnxruntime-web"] },
 });

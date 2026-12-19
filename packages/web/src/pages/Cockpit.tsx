@@ -18,6 +18,7 @@ import { supabase, must } from "../lib/supabase";
 import type { Json } from "../lib/database.types";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { useFate } from "./Fate";
+import { NarratedText, NarrationControls, NarrationError, NarrationPanel, useNarration } from "../components/Narration";
 
 function useFlow(campaignId: string, flow: AdventureFlow | undefined) {
   const qc = useQueryClient();
@@ -46,11 +47,14 @@ function useFlow(campaignId: string, flow: AdventureFlow | undefined) {
   return { ...q, save };
 }
 
-function ReadAloud({ texts }: { texts: string[] }) {
+/** The scene's read-aloud boxes, with narration (offline voices by default; see components/Narration). */
+function ReadAloud({ texts, adventure }: { texts: string[]; adventure: string }) {
+  const { lines, play } = useNarration(texts, adventure);
   if (!texts.length) return null;
   return (
-    <div className="space-y-2" aria-label="Read aloud">
-      {texts.map((t, i) => <p key={i} className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm italic">{t}</p>)}
+    <div className="space-y-1">
+      <div className="flex items-center gap-2"><NarrationControls play={play} /><NarrationError /></div>
+      <NarratedText texts={texts} lines={lines} play={play} />
     </div>
   );
 }
@@ -173,14 +177,14 @@ export default function Cockpit() {
         </div>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="space-y-4">
           <Card title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${/^\d/.test(sc.key) ? `${sc.key}. ` : ""}${sc.name}` : ""}` : "Pick a location"}
             actions={sc ? <span className="text-xs text-subtle">p. {sc.page}</span> : loc ? <span className="text-xs text-subtle">p. {loc.page}</span> : null}>
             {loc && (
               <div className="space-y-3">
-                {loc.intro.length > 0 && (!sc || sc.key === loc.start || loc.scenes.length <= 1) && <ReadAloud texts={loc.intro} />}
-                {sc && <ReadAloud texts={sc.readAloud} />}
+                <ReadAloud key={`${loc.id}/${sc?.key ?? ""}`} adventure={flow.id}
+                  texts={[...(loc.intro.length > 0 && (!sc || sc.key === loc.start || loc.scenes.length <= 1) ? loc.intro : []), ...(sc?.readAloud ?? [])]} />
                 {sc?.note && <p className="text-sm text-muted">{sc.note}</p>}
                 {areas.length > 0 && (
                   <ul className="space-y-1.5 text-sm" aria-label="Encounters here">
@@ -244,6 +248,8 @@ export default function Cockpit() {
         </div>
 
         <div className="space-y-4">
+          <NarrationPanel adventure={flow.id} suggestions={[...new Set(flow.quests.map((q) => q.giver.replace(/\s*\(.*\)\s*/, "").trim()))]} />
+
           <Card title="Quests">
             {(["accepted", "offered", "done", "declined", undefined] as (QuestState | undefined)[]).map((st) => {
               const qs = questsByState(st);
