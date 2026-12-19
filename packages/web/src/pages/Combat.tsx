@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
+  normalizeSettings, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
 } from "@dnd/engine";
 import { CONDITIONS, DAMAGE_TYPES, type Monster, type StatEntry } from "@dnd/schema";
@@ -20,13 +20,16 @@ import type { Json } from "../lib/database.types";
 import { MonsterCard } from "./Encounters";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { TurnPanel, damageText, type RollMode, type RollOpts } from "./CombatTurn";
+import { AiTurn, battleMapOf, saveMapTokens } from "./AiTurn";
+import { useCampaignMaps } from "../components/MapView";
+import { tokensOf } from "../components/BattleGrid";
 
 type EncounterData = { party?: string[]; groups?: Group[]; combat?: CombatState } & Record<string, unknown>;
 /** A monster roll waiting to be sent to player sheets. */
 type Roll = {
   key: number; from: string; name: string; parts: RolledPart[];
   /** Who rolled it, who it's aimed at (picked in the turn panel), and whether resistances to nonmagical attacks apply. */
-  fromUid?: string; target?: string; magical?: boolean;
+  fromUid?: string; target?: string; targets?: string[]; magical?: boolean;
   /** The attack's saving-throw rider, rolled as its own save once the attack hits. */
   rider?: MonsterSave;
   attack?: { total: number; d20: number; other?: number; crit: boolean; miss: boolean };
@@ -126,6 +129,17 @@ export default function Combat() {
     })();
   }, [incoming.data, state === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // the battle map this fight is on (tokens linked to its creatures): the monster AI plans on it
+  const maps = useCampaignMaps(id);
+  const battleMap = battleMapOf(maps.data, state);
+  // a creature's movement starts afresh on its turn
+  useEffect(() => {
+    if (!battleMap || !state?.active) return;
+    const tokens = tokensOf(battleMap.tokens);
+    if (!tokens.some((t) => t.combatant === state.active && (t.moved || t.dash))) return;
+    void saveMapTokens(qc, id, battleMap, tokens.map((t) => (t.combatant === state.active ? { ...t, moved: 0, dash: false } : t)));
+  }, [state?.active, state?.round, battleMap?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState({ monster: "", count: 1, pc: "" });
   const [note, setNote] = useState<string | null>(null);
@@ -165,7 +179,7 @@ export default function Combat() {
   const roll = (c: Combatant, e: StatEntry, mode: RollMode, legendaryCost?: number, opts: RollOpts = {}) => {
     set((s) => updateCombatant(s, c.uid, (x) => useAbility(x, e.name, legendaryCost)));
     const key = Date.now() + Math.random();
-    const base = { key, from: c.name, fromUid: c.uid, ...(opts.target ? { target: opts.target } : {}) };
+    const base = { key, from: c.name, fromUid: c.uid, ...(opts.target ? { target: opts.target } : {}), ...(opts.targets?.length ? { targets: opts.targets } : {}) };
     if (e.attack) {
       // only the chosen alternative ("or … with two hands"); a saving-throw rider is rolled separately
       const hit = hitDamage(e), option = hit.options[Math.min(opts.option ?? 0, hit.options.length - 1)]!;
@@ -234,6 +248,11 @@ export default function Combat() {
         )}
       </Card>
 
+      {state.round > 0 && active?.kind === "monster" && active.monster && byId.has(active.monster) && (
+        <AiTurn key={`${active.uid}:${state.round}`} campaignId={id} qc={qc} map={battleMap} state={state} active={active} monster={byId.get(active.monster)!} byId={byId} party={party}
+          diagonals={normalizeSettings(campaign.data.settings).diagonals} leniency={normalizeSettings(campaign.data.settings).leniency}
+          roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
+      )}
       {state.round > 0 && active && (
         <TurnPanel key={active.uid} c={active} m={active.monster ? byId.get(active.monster) : undefined} others={live} monsterOf={(c) => (c.monster ? byId.get(c.monster) : undefined)}
           roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} use={useAction} sheet={active.character ? `/character/${active.character}/play` : undefined} />
@@ -358,7 +377,7 @@ function MonsterActions({ c, m, roll, set }: { c: Combatant; m: Monster; roll: (
 function RollRow({ r, targets, send, rider, dismiss }: {
   r: Roll; targets: Combatant[]; send: (uids: string[]) => void; rider?: (target?: string) => void; dismiss: () => void;
 }) {
-  const [picked, setPicked] = useState<string[]>(r.target && targets.some((t) => t.uid === r.target) ? [r.target] : []);
+  const [picked, setPicked] = useState<string[]>(r.targets ? r.targets.filter((u) => targets.some((t) => t.uid === u)) : r.target && targets.some((t) => t.uid === r.target) ? [r.target] : []);
   const a = r.attack;
   const head = a
     ? `${a.total} to hit (d20: ${a.d20}${a.other !== undefined ? `, other ${a.other}` : ""})${a.crit ? " · critical hit" : ""}${a.miss ? " · natural 1: misses" : ""}`

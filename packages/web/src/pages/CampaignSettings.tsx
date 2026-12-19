@@ -77,12 +77,20 @@ export default function CampaignSettings() {
         <p className="mt-1 text-xs text-muted">Its keyed encounters and random tables appear in the encounter generator, and its maps on the Maps page.</p>
       </Card>
 
-      <Card title="Battle grid">
+      <Card title="Battle grid and monster AI">
         <Select label="Moving diagonally" value={cur.diagonals} onChange={(ev) => set({ diagonals: ev.target.value === "5-10" ? "5-10" : "5" })}>
           <option value="5">Every square 5 feet (Player's Handbook)</option>
           <option value="5-10">Alternate 5 and 10 feet (Dungeon Master's Guide variant)</option>
         </Select>
         <p className="mt-1 text-xs text-muted">Used for walking distance, reach and range on battle maps.</p>
+        <div className="mt-3">
+          <Select label="Monster AI leniency" value={cur.leniency} onChange={(ev) => set({ leniency: ev.target.value as typeof cur.leniency })}>
+            <option value="off">Off: monsters play to win</option>
+            <option value="gentle">Gentle: leave downed characters alone, spread damage instead of dropping someone, flee when beaten</option>
+            <option value="kind">Kind: also hold back breath weapons and other big abilities while the party struggles</option>
+          </Select>
+          <p className="mt-1 text-xs text-muted">How the combat tracker's monster suggestions treat the party. You approve every suggestion.</p>
+        </div>
       </Card>
 
       <Card title="Character creation">

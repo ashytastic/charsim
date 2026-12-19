@@ -11,7 +11,7 @@ import type { Monster, StatEntry } from "@dnd/schema";
 import { Button, Card } from "../components/ui";
 
 export type RollMode = "normal" | "advantage" | "disadvantage";
-export type RollOpts = { option?: number; target?: string };
+export type RollOpts = { option?: number; target?: string; targets?: string[] };
 type RollFn = (who: Combatant, e: StatEntry, mode: RollMode, cost: number | undefined, opts: RollOpts) => void;
 type UseFn = (who: Combatant, e: StatEntry, cost?: number) => void;
 

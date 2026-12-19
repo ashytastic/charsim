@@ -24,6 +24,8 @@ export type CampaignSettings = {
   adventure?: string;
   /** Battle grid diagonals (DMG p. 252): "5" every diagonal 5 ft (PHB p. 192), "5-10" alternating 5 and 10 ft. */
   diagonals: "5" | "5-10";
+  /** The monster AI's leniency (engine ai.ts): "off" plays to win, "gentle" spares downed and nearly-down characters, "kind" also holds back big abilities. */
+  leniency: "off" | "gentle" | "kind";
 };
 
 export const DEFAULT_SETTINGS: CampaignSettings = {
@@ -40,6 +42,7 @@ export const DEFAULT_SETTINGS: CampaignSettings = {
   startingEquipment: "either",
   hpMethod: "either",
   diagonals: "5",
+  leniency: "gentle",
 };
 
 export function normalizeSettings(raw: unknown): CampaignSettings {
@@ -49,6 +52,7 @@ export function normalizeSettings(raw: unknown): CampaignSettings {
   if (!Array.isArray(merged.abilityMethods) || merged.abilityMethods.length === 0) merged.abilityMethods = DEFAULT_SETTINGS.abilityMethods;
   if (!Array.isArray(merged.books)) merged.books = [];
   if (merged.diagonals !== "5-10") merged.diagonals = "5";
+  if (!["off", "gentle", "kind"].includes(merged.leniency)) merged.leniency = "gentle";
   return merged;
 }
 
