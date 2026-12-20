@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { mapSheets, nearOnMap, type FlowProgress } from "@cs/engine";
+import { isAreaKey, mapSheets, nearOnMap, type FlowProgress } from "@cs/engine";
 import type { AdventureFlow, FlowLocation } from "@cs/schema";
 import { supabase, must } from "../lib/supabase";
 import { Card } from "./ui";
@@ -31,7 +31,8 @@ function useMapUrl(path: string | undefined) {
 /** A sheet's tab label: the map's name without the location's ("Keep, Level 2" → "Level 2", "Keep Cellars" → "Cellars"). */
 const sheetLabel = (name: string | undefined, loc: FlowLocation, i: number) => {
   if (name?.includes(", ")) { const rest = name.slice(name.lastIndexOf(", ") + 2); return rest[0]!.toUpperCase() + rest.slice(1); }
-  if (name && name !== loc.name && name.startsWith(`${loc.name} `)) return name.slice(loc.name.length + 1);
+  // …but "Manor and Tavern" stays whole: what is left must stand alone
+  if (name && name !== loc.name && name.startsWith(`${loc.name} `) && /^[A-Z\d]/.test(name.slice(loc.name.length + 1))) return name.slice(loc.name.length + 1);
   return name && (name !== loc.name || !i) ? name : i ? `Sheet ${i + 1}` : loc.name;
 };
 
@@ -61,7 +62,7 @@ export function FlowMapCard({ flow, book, p, loc, goScene, goLocation, busy, map
     pins = sheet.pins.map((q, i) => {
       const s = loc.scenes.find((x) => x.key === q.scene);
       const state: Pin["state"] = q.scene === p.scene ? "here" : p.resolved.includes(`${loc.id}/${q.scene}`) ? "done" : next.has(q.scene) ? "next" : (p.visited[loc.id] ?? []).includes(q.scene) ? "seen" : "other";
-      return { id: `${q.scene}:${i}`, label: /^\d/.test(q.scene) ? q.scene : "", name: s ? `${/^\d/.test(s.key) ? `${s.key}. ` : ""}${s.name}` : q.scene, x: q.x, y: q.y, state };
+      return { id: `${q.scene}:${i}`, label: isAreaKey(q.scene) ? q.scene : "", name: s ? `${isAreaKey(s.key) ? `${s.key}. ` : ""}${s.name}` : q.scene, x: q.x, y: q.y, state };
     });
   } else if (flow.region) {
     map = flow.region.map;

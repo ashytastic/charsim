@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdventureFlow } from "@cs/schema";
-import { endFight, goTo, learn, mapSheets, nearOnMap, normalizeProgress, proposals, resolveScene, sceneForArea, setQuest, startChapter, startProgress } from "./flow.ts";
+import { endFight, goTo, isAreaKey, learn, mapSheets, nearOnMap, normalizeProgress, proposals, resolveScene, sceneForArea, setQuest, startChapter, startProgress } from "./flow.ts";
 
 // an invented adventure (no book content in this public repo)
 const sc = (key: string, name: string, links: string[] = [], extra = {}) => ({ key, name, page: 1, readAloud: [`You see ${name}.`], links, exits: [], sets: [], ...extra });
@@ -119,5 +119,9 @@ describe("flow", () => {
     const cave = flow.locations.find((l) => l.id === "cave")!;
     expect(sceneForArea(cave, { key: "2B", name: "Alcove" })?.key).toBe("2"); // a sub-area falls back to its room
     expect(sceneForArea(cave, { key: "9", name: "Nowhere" })).toBeUndefined();
+  });
+  it("tells keyed map areas from named scenes", () => {
+    for (const k of ["12", "4C", "Z2", "C16A", "X34"]) expect(isAreaKey(k)).toBe(true);
+    for (const k of ["arrival", "side-quests", "spring", "villain-x"]) expect(isAreaKey(k)).toBe(false);
   });
 });

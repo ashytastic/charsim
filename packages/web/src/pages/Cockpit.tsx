@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  areaGroups, goTo, learn, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, proposals, resolveScene, sceneForArea, sceneOf,
+  areaGroups, goTo, isAreaKey, learn, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, proposals, resolveScene, sceneForArea, sceneOf,
   setFlags, setQuest, startChapter, unsetFlag, type FlowProgress, type Proposal, type QuestState,
 } from "@cs/engine";
 import type { AdventureFlow } from "@cs/schema";
@@ -166,7 +166,7 @@ export default function Cockpit() {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="space-y-4">
-          <Card title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${/^\d/.test(sc.key) ? `${sc.key}. ` : ""}${sc.name}` : ""}` : "Pick a location"}
+          <Card title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${isAreaKey(sc.key) ? `${sc.key}. ` : ""}${sc.name}` : ""}` : "Pick a location"}
             actions={sc ? <span className="text-xs text-subtle">p. {sc.page}</span> : loc ? <span className="text-xs text-subtle">p. {loc.page}</span> : null}>
             {loc && (
               <div className="space-y-3">
@@ -215,7 +215,7 @@ export default function Cockpit() {
                         return (
                           <li key={s.key}>
                             <Button variant="secondary" className={`px-2 py-0.5 text-xs ${been ? "opacity-70" : ""}`} onClick={() => void change((cur) => goTo(flow, cur, loc.id, s.key))}>
-                              {/^\d/.test(s.key) ? `${s.key}. ` : ""}{s.name}{done ? " ✓" : been ? " ·" : ""}
+                              {isAreaKey(s.key) ? `${s.key}. ` : ""}{s.name}{done ? " ✓" : been ? " ·" : ""}
                             </Button>
                           </li>
                         );

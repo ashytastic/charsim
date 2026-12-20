@@ -62,6 +62,9 @@ export function goTo(flow: AdventureFlow, p: FlowProgress, location: string, sce
     `${location === p.location ? "" : `${loc.name}: `}${sc ? (sc.name === loc.name ? loc.name : sc.name) : loc.name}`);
 }
 
+/** A keyed map area ("12", "4C", "Z2", "C16A"), not a named scene (a lowercase slug such as "arrival"). */
+export const isAreaKey = (key: string) => /^[A-Z]?\d/.test(key);
+
 export type Resolution = { progress: FlowProgress; flags: string[]; quests: string[]; chapterDone?: string };
 /** Set flags (the scene's own, or given), and see what they finish: quests and the chapter. */
 export function setFlags(flow: AdventureFlow, p: FlowProgress, flags: string[], why?: string): Resolution {
@@ -151,7 +154,7 @@ export function proposals(flow: AdventureFlow, p: FlowProgress, ctx: FlowContext
       if (!near && !close && been) continue;
       const quest = flow.quests.some((q) => p.quests[q.id] === "accepted" && q.from.location === loc.id && q.from.scene === s.key);
       out.push({
-        id: `scene:${loc.id}/${s.key}`, kind: "scene", title: `${/^\d/.test(s.key) ? `Area ${s.key}: ` : ""}${s.name}`,
+        id: `scene:${loc.id}/${s.key}`, kind: "scene", title: `${isAreaKey(s.key) ? `Area ${s.key}: ` : ""}${s.name}`,
         why: near ? (been ? "Next door; visited before" : "Next door; not explored yet") : close ? (been ? "Close by on the map; visited before" : "Close by on the map; not explored yet") : "Not explored yet",
         score: BASE.scene + (near ? 0.8 : close ? 0.5 : 0) - (been ? 0.9 : 0) + (s.sets.some((f) => !p.flags.includes(f)) ? 0.4 : 0) + (quest ? 0.3 : 0),
         act: { do: "scene", location: loc.id, scene: s.key },
