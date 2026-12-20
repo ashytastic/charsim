@@ -30,7 +30,7 @@ function useMapUrl(path: string | undefined) {
 
 /** A sheet's tab label: the map's name without the location's ("Keep, Level 2" → "Level 2", "Keep Cellars" → "Cellars"). */
 const sheetLabel = (name: string | undefined, loc: FlowLocation, i: number) => {
-  if (name?.includes(", ")) return name.slice(name.lastIndexOf(", ") + 2);
+  if (name?.includes(", ")) { const rest = name.slice(name.lastIndexOf(", ") + 2); return rest[0]!.toUpperCase() + rest.slice(1); }
   if (name && name !== loc.name && name.startsWith(`${loc.name} `)) return name.slice(loc.name.length + 1);
   return name && (name !== loc.name || !i) ? name : i ? `Sheet ${i + 1}` : loc.name;
 };
