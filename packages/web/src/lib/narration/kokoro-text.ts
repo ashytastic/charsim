@@ -1,8 +1,8 @@
 /**
- * Text → Kokoro input ids: normalise the text, phonemize it with espeak-ng (the phonemizer package) while keeping
+ * Text → Kokoro input ids: normalise the text, phonemize it with espeak-ng (downloaded separately, see espeak.ts) while keeping
  * punctuation (it shapes the intonation), then map each phoneme character to its id. Follows kokoro-js (Apache-2.0).
  */
-import { phonemize } from "phonemizer";
+import { loadPhonemizer } from "./espeak";
 
 const PUNCT = ';:,.!?¡¿—…"«»“”(){}[]';
 const PUNCT_RE = new RegExp(`(\\s*[${PUNCT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}]+\\s*)+`, "g");
@@ -36,6 +36,7 @@ export async function phonemes(text: string, british: boolean): Promise<string> 
   }
   if (at < t.length) parts.push({ punct: false, text: t.slice(at) });
   const lang = british ? "en" : "en-us";
+  const { phonemize } = await loadPhonemizer();
   const out = (await Promise.all(parts.map(async (p) => (p.punct ? p.text : (await phonemize(p.text, lang)).join(" "))))).join("");
   let ph = out
     .replace(/ʲ/g, "j").replace(/r/g, "ɹ").replace(/x/g, "k").replace(/ɬ/g, "l")

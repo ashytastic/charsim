@@ -312,7 +312,7 @@ export function NarrationPanel({ adventure, suggestions }: { adventure: string; 
             {err && <p className="text-xs text-red-600 dark:text-red-400" role="alert">{err}</p>}
             <p className="mt-1 text-[11px] text-subtle">
               Kokoro-82M (Apache-2.0, hexgrad) runs in ONNX Runtime Web (MIT); phonemes by espeak-ng (GPL-3.0, source at github.com/espeak-ng/espeak-ng)
-              through phonemizer.js. Each voice is a 0.5 MB style file, fetched the first time it speaks.
+              in phonemizer.js (Apache-2.0), a separate program your browser downloads from cdn.jsdelivr.net the first time narration speaks; it isn't part of this app. Each voice is a 0.5 MB style file, fetched the first time it speaks.
             </p>
           </div>
         )}

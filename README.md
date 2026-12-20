@@ -123,3 +123,13 @@ npm run build
 ```
 
 Pushing to `main` deploys the site to GitHub Pages. More background is in [docs/SPEC.md](docs/SPEC.md).
+
+## Copyright
+
+© 2026 ashytastic. All rights reserved. The source is public so it can be read, but no licence is granted: you may not
+copy, modify, host or redistribute this software, in whole or in part, without written permission. The only authorised
+deployment is the one run by the copyright holder.
+
+Third-party software keeps its own licence. The narration's phonemizer, espeak-ng (GPL-3.0, in the Apache-2.0
+phonemizer package), is not part of this repository or its build: the browser downloads it separately, unmodified, from
+a public CDN when narration first needs it. No game content is included in this repository.
