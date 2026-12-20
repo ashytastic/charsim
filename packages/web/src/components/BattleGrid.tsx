@@ -12,6 +12,7 @@ import {
 } from "@dnd/engine";
 import { useQuery } from "@tanstack/react-query";
 import type { Combatant, CombatState } from "@dnd/engine";
+import type { Monster } from "@dnd/schema";
 import type { Json } from "../lib/database.types";
 import { supabase, must } from "../lib/supabase";
 import { useMonsters } from "../lib/content";
@@ -265,6 +266,21 @@ export function useBattle({ grid, tokens, isDm, diagonals, mode, width, height, 
   return { layer, tools, info, selected, setSel, shown };
 }
 
+export const tokenUid = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+/** A creature's size as a grid size ("Small or Medium" reads as the first one named). */
+export function sizeOf(text: string | undefined): CreatureSize {
+  const t = (text ?? "").toLowerCase();
+  return SIZES.map((s) => [s, t.indexOf(s)] as const).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1])[0]?.[0] ?? "medium";
+}
+/** A token for a creature in the combat tracker: size, speeds and melee reach from its stat block (or the sheet's). */
+export function combatToken(c: Combatant, m?: Monster, pc?: { size?: string; speed?: number }): Omit<MapToken, "x" | "y"> {
+  const reach = Math.max(5, ...(m?.actions ?? []).map((a) => (a.attack?.kind.startsWith("melee") ? a.attack.reach ?? 5 : 5)));
+  return {
+    uid: tokenUid(), name: c.name, combatant: c.uid, character: c.character, monster: c.monster, side: c.kind === "pc" ? "party" : "enemy",
+    size: m?.size ?? sizeOf(pc?.size), speed: m?.speed.walk ?? pc?.speed ?? 30, fly: m?.speed.fly, swim: m?.speed.swim, reach,
+  };
+}
+
 /** The DM adds tokens: by hand, or the creatures of a combat running in this campaign that aren't on the map yet. */
 export function AddTokens({ campaignId, grid, tokens, save }: { campaignId: string; grid: GridSpec; tokens: MapToken[]; save: (t: MapToken[]) => void }) {
   const [name, setName] = useState("");
@@ -293,16 +309,7 @@ export function AddTokens({ campaignId, grid, tokens, save }: { campaignId: stri
     }
     if (next !== tokens) { save(next); setMsg(null); }
   };
-  const uid = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const fromCombat = (c: Combatant): Omit<MapToken, "x" | "y"> => {
-    const m = c.monster ? byId.get(c.monster) : undefined;
-    const reach = Math.max(5, ...(m?.actions ?? []).map((a) => (a.attack?.kind.startsWith("melee") ? a.attack.reach ?? 5 : 5)));
-    return {
-      uid: uid(), name: c.name, combatant: c.uid, character: c.character, monster: c.monster, side: c.kind === "pc" ? "party" : "enemy",
-      size: m?.size ?? "medium", speed: m?.speed.walk ?? 30, fly: m?.speed.fly, swim: m?.speed.swim, reach,
-    };
-  };
-
+  const fromCombat = (c: Combatant) => combatToken(c, c.monster ? byId.get(c.monster) : undefined);
   return (
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap items-end gap-2">
@@ -314,7 +321,7 @@ export function AddTokens({ campaignId, grid, tokens, save }: { campaignId: stri
           <option value="party">Party</option><option value="enemy">Enemy</option><option value="neutral">Neutral</option>
         </Select>
         <label className="flex items-center gap-1">Speed <input type="number" min={0} step={5} aria-label="New token speed" className="w-16 rounded-md border border-line-strong bg-surface px-1 py-0.5" value={speed} onChange={(ev) => setSpeed(Math.max(0, Number(ev.target.value) || 0))} /></label>
-        <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={!name.trim()} onClick={() => { add([{ uid: uid(), name: name.trim(), size, side, speed }]); setName(""); }}>Add token</Button>
+        <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={!name.trim()} onClick={() => { add([{ uid: tokenUid(), name: name.trim(), size, side, speed }]); setName(""); }}>Add token</Button>
       </div>
       {running.map((e) => {
         const left = e.combat.combatants.filter((c) => c.kind !== "lair" && !c.out && !placed.has(c.uid));

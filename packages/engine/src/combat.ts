@@ -153,6 +153,10 @@ export function healCombatant(c: Combatant, n: number): Combatant {
   return { ...c, hp: Math.min(c.maxHp ?? Infinity, (c.hp ?? 0) + n) };
 }
 
+/** Monsters still in the fight: not taken out of the order and above 0 hit points (a monster without tracked HP counts). */
+export const foesStanding = (state: CombatState): Combatant[] =>
+  state.combatants.filter((c) => c.kind === "monster" && !c.out && (c.hp === undefined || c.hp > 0));
+
 export const updateCombatant = (state: CombatState, id: string, fn: (c: Combatant) => Combatant): CombatState =>
   ({ ...state, combatants: state.combatants.map((c) => (c.uid === id ? fn(c) : c)) });
 export const removeCombatant = (state: CombatState, id: string): CombatState => {

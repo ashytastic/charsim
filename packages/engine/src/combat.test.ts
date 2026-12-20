@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Monster } from "@dnd/schema";
 import {
-  addCharacter, addLair, addMonsters, applyCombatEvent, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
+  addCharacter, addLair, addMonsters, applyCombatEvent, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, foesStanding, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
 } from "./combat.ts";
 import { mulberry32 } from "./generator.ts";
 
@@ -60,6 +60,14 @@ describe("combat tracker", () => {
     expect(combatOrder(s).find((c) => c.uid === s.active)?.name).toBe("Goblin 1");
   });
 
+  it("counts the foes still standing: not out, above 0 hit points", () => {
+    let s = addCharacter(addMonsters(newCombat(), [{ monster: "goblin", count: 3 }], monsters, mulberry32(1)), { id: "pc", name: "Pc", dex: 2 });
+    expect(foesStanding(s).length).toBe(3);
+    const [g1, g2] = s.combatants.filter((c) => c.kind === "monster");
+    s = updateCombatant(s, g1!.uid, (c) => damageCombatant(c, 50));
+    s = updateCombatant(s, g2!.uid, (c) => ({ ...c, out: true }));
+    expect(foesStanding(s).map((c) => c.name)).toEqual(["Goblin 3"]);
+  });
   it("damage takes temporary hit points first and stops at 0; healing stops at the maximum", () => {
     const g = { uid: "x", kind: "monster" as const, name: "G", dex: 2, hp: 7, maxHp: 7, temp: 3, conditions: [] };
     expect(damageCombatant(g, 5)).toMatchObject({ hp: 5, temp: undefined });

@@ -86,6 +86,17 @@ export function resolveScene(flow: AdventureFlow, p: FlowProgress, location: str
   const base = p.resolved.includes(id) ? p : { ...p, resolved: [...p.resolved, id] };
   return setFlags(flow, base, sc?.sets ?? [], sc?.name);
 }
+/** Where a fight started from the cockpit belongs in the story. */
+export type StoryLink = { location: string; scene: string; area?: string };
+/**
+ * A fight that started from a scene is over: won resolves the scene (its story flags, quests and chapter follow);
+ * otherwise (fled, talked their way out, called off) it's only logged and the scene stays open.
+ */
+export function endFight(flow: AdventureFlow, p: FlowProgress, story: StoryLink, name: string, won: boolean): Resolution {
+  if (!won) return { progress: logged(p, `Fight ended: ${name}`), flags: [], quests: [] };
+  const r = resolveScene(flow, logged(p, `Fight won: ${name}`), story.location, story.scene);
+  return r;
+}
 export function setQuest(flow: AdventureFlow, p: FlowProgress, quest: string, state: QuestState): FlowProgress {
   const q = flow.quests.find((x) => x.id === quest);
   if (!q) return p;

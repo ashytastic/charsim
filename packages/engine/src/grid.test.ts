@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  areaSquares, blankGrid, cover, distanceFt, inArea, movement, opportunityAttacks, rangedAttack, setTerrain, squaresCrossed,
+  areaSquares, blankGrid, cover, deploy, footprint, distanceFt, inArea, movement, opportunityAttacks, rangedAttack, setTerrain, squaresCrossed,
   type BattleGrid, type Square, type Token,
 } from "./grid.ts";
 
@@ -141,5 +141,36 @@ describe("areas of effect", () => {
   it("finds the creatures caught in it, by any square of their space", () => {
     const tokens = [T("a", 4, 4), T("b", 9, 9), T("c", 6, 2, { size: "large" })];
     expect(inArea(g, tokens, { shape: "cube", x: 4, y: 3, size: 15 }).map((t) => t.uid)).toEqual(["a", "c"]);
+  });
+});
+
+describe("deploy", () => {
+  const rng = (seed: number) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const spaces = (sq: Square[], sizes: Token["size"][]) => sq.flatMap(([x, y], i) => { const n = footprint(sizes[i]!); const out: string[] = []; for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) out.push(`${x + k},${y + j}`); return out; });
+  it("puts the party and the foes on free ground, apart, without overlaps", () => {
+    const g = setTerrain(blankGrid(30, 30), [[10, 10], [11, 10], [12, 10]], "#");
+    const party: Token["size"][] = ["medium", "medium", "small", "medium"], foes: Token["size"][] = ["large", "medium", "medium"];
+    for (let s = 1; s < 20; s++) {
+      const d = deploy(g, party, foes, { rng: rng(s), taken: [[0, 0]] })!;
+      expect(d).not.toBeNull();
+      const all = [...spaces(d.party, party), ...spaces(d.foes, foes)];
+      expect(new Set(all).size).toBe(all.length);
+      expect(all).not.toContain("0,0");
+      for (const k of all) { const [x, y] = k.split(",").map(Number) as [number, number]; expect(g.terrain[y * 30 + x]).toBe("."); }
+      const near = Math.min(...d.party.flatMap(([px, py]) => d.foes.map(([fx, fy], i) => distanceFt({ x: px, y: py, size: "medium" }, { x: fx, y: fy, size: foes[i]! }))));
+      expect(near).toBeGreaterThanOrEqual(15);
+    }
+  });
+  it("keeps both sides where they can reach each other on foot", () => {
+    // a wall splits the map; the right part is 3 squares wide, too narrow for the gap, so both go left
+    const g = G(Array.from({ length: 20 }, () => ".".repeat(16) + "#" + "...")) ;
+    for (let s = 1; s < 10; s++) {
+      const d = deploy(g, ["medium", "medium"], ["medium"], { rng: rng(s) })!;
+      const xs = [...d.party, ...d.foes].map(([x]) => x);
+      expect(xs.every((x) => x < 16) || xs.every((x) => x > 16)).toBe(true);
+    }
+  });
+  it("returns null when nothing fits", () => {
+    expect(deploy(G(["..", ".."]), ["huge"], ["medium"], { rng: rng(3) })).toBeNull();
   });
 });

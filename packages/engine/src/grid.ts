@@ -432,3 +432,79 @@ export function inArea(grid: BattleGrid, tokens: Token[], a: Area): Token[] {
   return tokens.filter((t) => tokenSquares(t).some(([x, y]) => set.has(key(x, y))));
 }
 
+
+// ---------------------------------------------------------------- setting up a fight
+
+const standable = (g: BattleGrid, x: number, y: number) => { const t = terrainAt(g, x, y); return t === "." || t === "d"; };
+/** Squares reachable on foot from a square (walls, obstacles, water and pits block; creatures are ignored). */
+function walkRegion(g: BattleGrid, x0: number, y0: number): Set<string> {
+  const seen = new Set<string>([key(x0, y0)]), todo: Square[] = [[x0, y0]];
+  while (todo.length) {
+    const [x, y] = todo.pop()!;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nx = x + dx, ny = y + dy, k = key(nx, ny);
+      if (!seen.has(k) && standable(g, nx, ny)) { seen.add(k); todo.push([nx, ny]); }
+    }
+  }
+  return seen;
+}
+/** One side's spaces around a centre: largest first, each in the nearest free spot that fits (ring by ring). */
+function cluster(g: BattleGrid, cx: number, cy: number, sizes: CreatureSize[], taken: Set<string>, region: Set<string>, radius: number): Square[] | null {
+  const order = sizes.map((s, i) => [s, i] as const).sort((a, b) => footprint(b[0]) - footprint(a[0]));
+  const out: Square[] = new Array(sizes.length);
+  const used = new Set(taken);
+  for (const [size, i] of order) {
+    let spot: Square | null = null;
+    for (let r = 0; r <= radius && !spot; r++) {
+      for (let y = cy - r; y <= cy + r && !spot; y++) for (let x = cx - r; x <= cx + r && !spot; x++) {
+        if (Math.max(Math.abs(x - cx), Math.abs(y - cy)) !== r) continue;
+        const sq = squaresOf({ size }, x, y);
+        if (sq.every(([a, b]) => standable(g, a, b) && region.has(key(a, b)) && !used.has(key(a, b)))) spot = [x, y];
+      }
+    }
+    if (!spot) return null;
+    for (const [a, b] of squaresOf({ size }, spot[0], spot[1])) used.add(key(a, b));
+    out[i] = spot;
+  }
+  return out;
+}
+
+export type Deployment = { party: Square[]; foes: Square[] };
+/**
+ * Where a fight starts on a battle map (our heuristic, the DM moves tokens as they like): the party grouped on one
+ * side, the foes grouped about `gapFt` away across the map, both on open or difficult ground that connects on foot,
+ * clear of the squares already `taken`. Tries random directions; a smaller gap if the map is too cramped.
+ * Returns null when there's no room. Positions are top-left squares, in the order of the sizes given.
+ */
+export function deploy(grid: BattleGrid, party: CreatureSize[], foes: CreatureSize[], opts: { gapFt?: number; rng?: () => number; taken?: Square[] } = {}): Deployment | null {
+  const rng = opts.rng ?? Math.random;
+  const taken = new Set((opts.taken ?? []).map(([x, y]) => key(x, y)));
+  const want = Math.max(2, Math.round((opts.gapFt ?? 40) / SQUARE_FT));
+  const radius = Math.max(3, Math.ceil(Math.sqrt(Math.max(party.length, foes.length)) * 2) + 2);
+  const regions = new Map<string, Set<string>>();
+  const regionOf = (x: number, y: number) => {
+    for (const r of regions.values()) if (r.has(key(x, y))) return r;
+    const r = walkRegion(grid, x, y);
+    regions.set(key(x, y), r);
+    return r;
+  };
+  for (const scale of [1, 0.6, 0.3]) {
+    const gap = Math.max(2, Math.round(want * scale));
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const a = rng() * Math.PI * 2;
+      const mx = grid.cols / 2 + (rng() - 0.5) * grid.cols / 2, my = grid.rows / 2 + (rng() - 0.5) * grid.rows / 2;
+      const px = Math.round(mx - Math.cos(a) * gap / 2), py = Math.round(my - Math.sin(a) * gap / 2);
+      const fx = Math.round(mx + Math.cos(a) * gap / 2), fy = Math.round(my + Math.sin(a) * gap / 2);
+      if (!standable(grid, px, py) || !standable(grid, fx, fy)) continue;
+      const region = regionOf(px, py);
+      if (!region.has(key(fx, fy))) continue;
+      const ps = cluster(grid, px, py, party, taken, region, radius);
+      if (!ps) continue;
+      const used = new Set(taken);
+      ps.forEach(([x, y], i) => squaresOf({ size: party[i]! }, x, y).forEach(([a2, b]) => used.add(key(a2, b))));
+      const fs = cluster(grid, fx, fy, foes, used, region, radius);
+      if (fs) return { party: ps, foes: fs };
+    }
+  }
+  return null;
+}

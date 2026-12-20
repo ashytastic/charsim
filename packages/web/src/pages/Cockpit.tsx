@@ -8,44 +8,19 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  areaGroups, goTo, learn, locationOf, normalizeCharacter, normalizeProgress, normalizeSettings, proposals, resolveScene, sceneForArea, sceneOf,
+  areaGroups, goTo, learn, locationOf, normalizeCharacter, normalizeSettings, proposals, resolveScene, sceneForArea, sceneOf,
   setFlags, setQuest, startChapter, unsetFlag, type FlowProgress, type Proposal, type QuestState,
 } from "@dnd/engine";
 import type { AdventureFlow } from "@dnd/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
+import { useFlow } from "../lib/flow";
 import { useAdventures, useCollection, useMonsters } from "../lib/content";
 import { supabase, must } from "../lib/supabase";
 import type { Json } from "../lib/database.types";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { useFate } from "./Fate";
+import { outcomeOf, storyOf } from "../lib/story";
 import { NarratedText, NarrationControls, NarrationError, NarrationPanel, useNarration } from "../components/Narration";
-
-function useFlow(campaignId: string, flow: AdventureFlow | undefined) {
-  const qc = useQueryClient();
-  const q = useQuery({
-    queryKey: ["flow", campaignId, flow?.id],
-    enabled: !!flow,
-    queryFn: async () => {
-      const { data, error } = await supabase.from("campaign_flow").select("data").eq("campaign_id", campaignId).maybeSingle();
-      if (error) throw new Error(error.message);
-      return normalizeProgress(data?.data, flow!);
-    },
-  });
-  /** Apply a change to the latest saved copy (update or insert: the DM may update only `data`). */
-  const save = async (fn: (p: FlowProgress) => FlowProgress) => {
-    const row = await supabase.from("campaign_flow").select("data").eq("campaign_id", campaignId).maybeSingle();
-    if (row.error) throw new Error(row.error.message);
-    const next = fn(normalizeProgress(row.data?.data, flow!));
-    qc.setQueryData(["flow", campaignId, flow!.id], next);
-    const data = next as unknown as NonNullable<Json>;
-    const { error } = row.data
-      ? await supabase.from("campaign_flow").update({ data }).eq("campaign_id", campaignId)
-      : await supabase.from("campaign_flow").insert({ campaign_id: campaignId, data });
-    if (error) throw new Error(error.message);
-    return next;
-  };
-  return { ...q, save };
-}
 
 /** The scene's read-aloud boxes, with narration (offline voices by default; see components/Narration). */
 function ReadAloud({ texts, adventure }: { texts: string[]; adventure: string }) {
@@ -71,6 +46,11 @@ export default function Cockpit() {
   const characters = useQuery({
     queryKey: ["characters", id],
     queryFn: async () => must(await supabase.from("characters").select("id, owner_id, name, archived_at, updated_at, data").eq("campaign_id", id).order("name")),
+  });
+  // fights started from scenes (encounters.data.story): Resume while running, then how they ended
+  const fights = useQuery({
+    queryKey: ["encounters", id, "story"],
+    queryFn: async () => must(await supabase.from("encounters").select("id, name, data, created_at").eq("campaign_id", id).order("created_at")),
   });
   const settings = normalizeSettings(campaign.data?.settings);
   const flows = useCollection<AdventureFlow>("flows", !!settings.adventure);
@@ -134,11 +114,16 @@ export default function Cockpit() {
     });
   });
   const dismiss = (x: Proposal) => change((cur) => learn(cur, x, false));
-  const runArea = (a: NonNullable<typeof advLoc>["areas"][number], start: boolean) => run(async () => {
+  type Area = NonNullable<typeof advLoc>["areas"][number];
+  /** The fights started from this area of this scene, oldest first. */
+  const fightsFor = (a: Area) => (fights.data ?? []).filter((e) => { const st = storyOf(e.data); return st && st.location === loc?.id && st.area === a.name; });
+  const runArea = (a: Area, start: boolean) => run(async () => {
     const name = `${advLoc!.name}: ${a.key ? `${a.key}. ` : ""}${a.name}`;
+    const scene = (loc && sceneForArea(loc, a)?.key) ?? sc?.key ?? "";
     const data = { party: party.length ? (characters.data ?? []).filter((c) => !c.archived_at && normalizeCharacter(c.data).complete).map((c) => c.id) : [],
       choice: "moderate", death: false, wornDown: false, environment: "", groups: areaGroups(a.groups), rewards: { coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, items: [], xp: 0 },
-      notes: `${adventure!.name}, p. ${a.page}.${a.note ? ` ${a.note}` : ""}` };
+      notes: `${adventure!.name}, p. ${a.page}.${a.note ? ` ${a.note}` : ""}`,
+      story: { location: loc!.id, scene, area: a.name, label: sc && sc.key === scene ? `${loc!.name} · ${sc.name}` : name } };
     const res = await supabase.from("encounters").insert({ campaign_id: id, name, data: data as unknown as NonNullable<Json> }).select("id").single();
     if (res.error) throw new Error(res.error.message);
     await qc.invalidateQueries({ queryKey: ["encounters", id] });
@@ -188,17 +173,29 @@ export default function Cockpit() {
                 {sc?.note && <p className="text-sm text-muted">{sc.note}</p>}
                 {areas.length > 0 && (
                   <ul className="space-y-1.5 text-sm" aria-label="Encounters here">
-                    {areas.map((a, i) => (
+                    {areas.map((a, i) => {
+                      const past = fightsFor(a);
+                      const running = past.find((e) => !outcomeOf(e.data)); // started here and not ended yet
+                      const last = [...past].reverse().map((e) => outcomeOf(e.data)).find(Boolean);
+                      return (
                       <li key={i} className="rounded border border-line p-1.5">
                         <div className="flex items-start gap-1">
                           <span className="min-w-0 flex-1 font-medium">{a.name}</span>
-                          <Button variant="ghost" className="px-1.5 py-0 text-xs" disabled={busy} onClick={() => void runArea(a, false)}>Save</Button>
-                          <Button variant="secondary" className="px-1.5 py-0 text-xs" disabled={busy} aria-label={`Run ${a.name}`} onClick={() => void runArea(a, true)}>Run</Button>
+                          {last && <Badge tone={last.won ? "green" : "stone"}>{last.won ? "Won" : "Ended"}{last.round ? `, round ${last.round}` : ""}</Badge>}
+                          {running ? (
+                            <Button className="px-1.5 py-0 text-xs" aria-label={`Resume ${a.name}`} onClick={() => void navigate(`/campaign/${id}/combat/${running.id}`)}>Resume</Button>
+                          ) : (
+                            <>
+                              <Button variant="ghost" className="px-1.5 py-0 text-xs" disabled={busy} onClick={() => void runArea(a, false)}>Save</Button>
+                              <Button variant="secondary" className="px-1.5 py-0 text-xs" disabled={busy} aria-label={`Run ${a.name}`} onClick={() => void runArea(a, true)}>{past.length ? "Run again" : "Run"}</Button>
+                            </>
+                          )}
                         </div>
                         <p className="text-xs text-muted">{areaGroups(a.groups).map((g) => g.name ? `${g.name} (${nameOf(g.monster).toLowerCase()})` : `${g.count} × ${nameOf(g.monster)}`).join(", ")}</p>
                         {a.note && <p className="text-xs text-subtle">{a.note}</p>}
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 )}
                 {sc && (sc.sets.length > 0) && (

@@ -5,15 +5,16 @@
  * The state is saved with the encounter (encounters.data.combat).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   normalizeSettings, fateTriggers, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
-  crText, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
+  crText, endFight, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
 } from "@dnd/engine";
-import { CONDITIONS, DAMAGE_TYPES, type Monster, type StatEntry } from "@dnd/schema";
+import { CONDITIONS, DAMAGE_TYPES, type AdventureFlow, type Monster, type StatEntry } from "@dnd/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
-import { useCampaignContent, useMonsters } from "../lib/content";
+import { useCampaignContent, useCollection, useMonsters } from "../lib/content";
+import { saveFlow } from "../lib/flow";
 import { supabase, must } from "../lib/supabase";
 import { cryptoRng } from "../lib/dice";
 import type { Json } from "../lib/database.types";
@@ -22,7 +23,9 @@ import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/u
 import { TurnPanel, damageText, type RollMode, type RollOpts } from "./CombatTurn";
 import { AiTurn, battleMapOf, saveMapTokens } from "./AiTurn";
 import { FateAlerts, useFate, type FateTriggerWithIds } from "./Fate";
-import { useCampaignMaps } from "../components/MapView";
+import { MapView, useCampaignMaps, type MapPatch } from "../components/MapView";
+import { BattleSetup, FightEnd } from "./CombatStory";
+import { storyOf } from "../lib/story";
 import { tokensOf } from "../components/BattleGrid";
 
 type EncounterData = { party?: string[]; groups?: Group[]; combat?: CombatState } & Record<string, unknown>;
@@ -41,6 +44,7 @@ type PcView = { name: string; d: Derived; hp: number; temp: number; conditions: 
 export default function Combat() {
   const { id = "", eid = "" } = useParams();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const profile = useProfile();
   const mine = useMyCampaigns();
   const campaign = useQuery({ queryKey: ["campaign", id], queryFn: async () => must(await supabase.from("campaigns").select("*").eq("id", id).single()) });
@@ -93,6 +97,12 @@ export default function Combat() {
   const [state, setState] = useState<CombatState | null>(null);
   const [saved, setSaved] = useState<"saved" | "saving" | "error">("saved");
   const data = useRef<EncounterData>({});
+  /** Save the encounter's data, and keep the cached row in step (reopening the page must not start from an old copy). */
+  const store = async () => {
+    const d = data.current;
+    qc.setQueryData<typeof encounter.data>(["encounter", eid], (row) => (row ? { ...row, data: d as unknown as NonNullable<Json> } : row));
+    return await supabase.from("encounters").update({ data: d as unknown as NonNullable<Json> }).eq("id", eid);
+  };
   // first open: the saved fight, or a new one from the encounter's monsters and party
   useEffect(() => {
     if (state || !encounter.data || !monsters.data || !content || characters.isLoading) return;
@@ -102,6 +112,9 @@ export default function Combat() {
     let s = addMonsters(newCombat(), d.groups ?? [], byId, cryptoRng);
     for (const cid of d.party ?? []) { const p = party.get(cid); if (p) s = addCharacter(s, { id: cid, name: p.name, dex: p.d.abilities.dex.mod, init: p.init }); }
     setState(s);
+    // saved at once: map tokens and the cockpit refer to these creatures before anything else changes
+    data.current = { ...d, combat: s };
+    void store().then(({ error }) => setSaved(error ? "error" : "saved"));
   }, [encounter.data, monsters.data, content, characters.isLoading]); // eslint-disable-line react-hooks/exhaustive-deps
   // save a moment after each change
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -111,7 +124,7 @@ export default function Combat() {
     setSaved("saving"); clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
       data.current = { ...data.current, combat: next };
-      const { error } = await supabase.from("encounters").update({ data: data.current as unknown as NonNullable<Json> }).eq("id", eid);
+      const { error } = await store();
       setSaved(error ? "error" : "saved");
     }, 600);
     return next;
@@ -135,6 +148,12 @@ export default function Combat() {
   const leniency = normalizeSettings(campaign.data?.settings).leniency;
   const fate = useFate(id, leniency);
   const battleMap = battleMapOf(maps.data, state);
+  // the story this fight came from (started in the cockpit): ending it there resolves the scene
+  const story = storyOf(encounter.data?.data);
+  const flowId = normalizeSettings(campaign.data?.settings).adventure;
+  const flows = useCollection<AdventureFlow>("flows", !!story && !!flowId);
+  const flow = flows.data?.find((f) => f.id === flowId);
+  const [ending, setEnding] = useState(false);
   // a creature's movement starts afresh on its turn
   useEffect(() => {
     if (!battleMap || !state?.active) return;
@@ -237,6 +256,40 @@ export default function Combat() {
   const outside = [...party.entries()].filter(([cid]) => !state.combatants.some((c) => c.character === cid));
   const monsterOptions = (monsters.data ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
 
+  /**
+   * End the fight: clear the tracker, take this fight's tokens off its battle map and keep how it ended. A fight from
+   * the story goes back to the cockpit; won resolves its scene there (flags, quests, chapter).
+   */
+  const endCombat = async (won?: boolean) => {
+    setEnding(true);
+    try {
+      clearTimeout(timer.current);
+      data.current = { ...data.current, combat: undefined, ...(won !== undefined ? { outcome: { won, round: state.round, at: new Date().toISOString() } } : {}) };
+      const r = await store();
+      if (r.error) throw new Error(r.error.message);
+      if (battleMap) {
+        const uids = new Set(state.combatants.map((c) => c.uid));
+        await saveMapTokens(qc, id, battleMap, tokensOf(battleMap.tokens).filter((t) => !t.combatant || !uids.has(t.combatant)));
+      }
+      if (story && won !== undefined) {
+        if (!flow) throw new Error("The adventure's flow isn't loaded: resolve the scene in the cockpit by hand.");
+        await saveFlow(qc, id, flow, (p) => endFight(flow, p, story, encounter.data!.name, won).progress);
+      }
+      await qc.invalidateQueries({ queryKey: ["encounters", id] });
+      if (story) { void navigate(`/campaign/${id}/cockpit`); return; }
+      setState(null);
+      void qc.invalidateQueries({ queryKey: ["encounter", eid] });
+    } catch (e) { setNote(`Couldn't end the fight: ${e instanceof Error ? e.message : String(e)}`); }
+    setEnding(false);
+  };
+  const patchMap = (p: MapPatch) => {
+    if (!battleMap) return;
+    void qc.cancelQueries({ queryKey: ["campaign-maps", id] });
+    qc.setQueryData<typeof maps.data>(["campaign-maps", id], (rows) => rows?.map((r) => (r.id === battleMap.id ? { ...r, ...p } as typeof r : r)));
+    void supabase.from("campaign_maps").update(p as never).eq("id", battleMap.id).then(({ error }) => { if (error) setNote(`Couldn't save the map: ${error.message}`); });
+  };
+  const diagonals = normalizeSettings(campaign.data.settings).diagonals;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -253,7 +306,7 @@ export default function Combat() {
             <Button variant="secondary" onClick={() => set(previousTurn)} disabled={!state.round}>Previous</Button>
             <Button onClick={() => set((s) => nextTurn(s, cryptoRng))}>{state.round ? "Next turn" : "Start combat"}</Button>
             <Button variant="ghost" title="Roll every monster's initiative again" onClick={() => set((s) => ({ ...s, combatants: s.combatants.map((c) => (c.kind === "monster" ? { ...c, init: 1 + Math.floor(cryptoRng() * 20) + c.dex } : c)) }))}>Reroll monsters</Button>
-            <Button variant="ghost" onClick={() => { if (confirm("End this combat? The order, hit points and notes are cleared.")) { data.current = { ...data.current, combat: undefined }; setState(null); void supabase.from("encounters").update({ data: data.current as unknown as NonNullable<Json> }).eq("id", eid).then(() => qc.invalidateQueries({ queryKey: ["encounter", eid] })); } }}>End combat</Button>
+            <Button variant="ghost" onClick={() => { if (confirm("End this combat? The order, hit points and notes are cleared.")) void endCombat(); }}>End combat</Button>
           </span>
         </div>
         {note && <p className="mt-2 text-sm text-sky-700 dark:text-sky-300" role="status">{note}</p>}
@@ -264,8 +317,9 @@ export default function Combat() {
         )}
       </Card>
 
+      <FightEnd campaignId={id} story={story} state={state} busy={ending} end={(won) => void endCombat(story ? won : undefined)} />
       <FateAlerts campaignId={id} fate={fate} triggers={fateFound} forget={fateForget} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
-      {state.round > 0 && active?.kind === "monster" && active.monster && byId.has(active.monster) && (
+      {state.round > 0 && active?.kind === "monster" && active.monster && byId.has(active.monster) && (active.hp === undefined || active.hp > 0) && (
         <AiTurn key={`${active.uid}:${state.round}`} campaignId={id} qc={qc} map={battleMap} state={state} active={active} monster={byId.get(active.monster)!} byId={byId} party={party}
           diagonals={normalizeSettings(campaign.data.settings).diagonals} leniency={normalizeSettings(campaign.data.settings).leniency}
           roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
@@ -323,6 +377,10 @@ export default function Combat() {
           </div>
         )}
       </Card>
+
+      {battleMap
+        ? <MapView key={battleMap.id} m={battleMap} isDm diagonals={diagonals} patch={patchMap} collapseKey="combat-map" />
+        : maps.data && <BattleSetup campaignId={id} qc={qc} maps={maps.data} state={state} byId={byId} party={party} diagonals={diagonals} done={setNote} />}
     </div>
   );
 }

@@ -12,11 +12,7 @@ import { useAdventures } from "../lib/content";
 import { supabase, must } from "../lib/supabase";
 import { Badge, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { MapView, useCampaignMaps, type MapPatch, type MapRow } from "../components/MapView";
-import type { GridSpec } from "../components/BattleGrid";
-import BATTLEMAPS from "../lib/battlemaps.json";
-
-/** The user's free-use battlemaps (data/scripts/build/battlemaps.py): image in the private bucket, grid + starting terrain. */
-const BATTLE_MAPS = BATTLEMAPS as { id: string; name: string; width: number; height: number; grid: GridSpec }[];
+import { BATTLE_MAPS } from "../lib/battlemaps";
 
 export default function Maps() {
   const { id = "" } = useParams();

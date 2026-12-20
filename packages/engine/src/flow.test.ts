@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdventureFlow } from "@dnd/schema";
-import { goTo, learn, normalizeProgress, proposals, resolveScene, setQuest, startChapter, startProgress } from "./flow.ts";
+import { endFight, goTo, learn, normalizeProgress, proposals, resolveScene, setQuest, startChapter, startProgress } from "./flow.ts";
 
 // an invented adventure (no book content in this public repo)
 const sc = (key: string, name: string, links: string[] = [], extra = {}) => ({ key, name, page: 1, readAloud: [`You see ${name}.`], links, exits: [], sets: [], ...extra });
@@ -64,5 +64,17 @@ describe("flow", () => {
     for (let i = 0; i < 30; i++) q = learn(q, x, true);
     expect(q.weights.travel).toBe(1.5);
     expect(normalizeProgress({ adventure: "other" }, flow).location).toBe("road");
+  });
+  it("a won fight resolves its scene; a fight that ends otherwise is only logged", () => {
+    const p = setQuest(flow, goTo(flow, startProgress(flow), "cave", "3"), "q", "accepted");
+    const lost = endFight(flow, p, { location: "cave", scene: "3" }, "Lair fight", false);
+    expect(lost.progress.resolved).not.toContain("cave/3");
+    expect(lost.progress.log.at(-1)!.text).toBe("Fight ended: Lair fight");
+    const won = endFight(flow, p, { location: "cave", scene: "3" }, "Lair fight", true);
+    expect(won.progress.resolved).toContain("cave/3");
+    expect(won.flags).toEqual(["boss-down"]);
+    expect(won.quests).toEqual(["q"]);
+    expect(won.chapterDone).toBe("c1");
+    expect(won.progress.log.map((l) => l.text)).toContain("Fight won: Lair fight");
   });
 });
