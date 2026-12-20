@@ -143,15 +143,17 @@ export function proposals(flow: AdventureFlow, p: FlowProgress, ctx: FlowContext
   }
   if (loc) {
     const linked = new Set(sc?.links ?? []);
+    // the text names few ways on: the nearest areas on the location's map stand in
+    const onMap = new Set(sc && linked.size < 2 ? nearOnMap(loc, sc.key, 2) : []);
     for (const s of loc.scenes) {
       if (s.key === sc?.key) continue;
-      const near = linked.has(s.key), been = seen(loc.id, s.key);
-      if (!near && been) continue;
+      const near = linked.has(s.key), close = !near && onMap.has(s.key), been = seen(loc.id, s.key);
+      if (!near && !close && been) continue;
       const quest = flow.quests.some((q) => p.quests[q.id] === "accepted" && q.from.location === loc.id && q.from.scene === s.key);
       out.push({
         id: `scene:${loc.id}/${s.key}`, kind: "scene", title: `${/^\d/.test(s.key) ? `Area ${s.key}: ` : ""}${s.name}`,
-        why: near ? (been ? "Next door; visited before" : "Next door; not explored yet") : "Not explored yet",
-        score: BASE.scene + (near ? 0.8 : 0) - (been ? 0.9 : 0) + (s.sets.some((f) => !p.flags.includes(f)) ? 0.4 : 0) + (quest ? 0.3 : 0),
+        why: near ? (been ? "Next door; visited before" : "Next door; not explored yet") : close ? (been ? "Close by on the map; visited before" : "Close by on the map; not explored yet") : "Not explored yet",
+        score: BASE.scene + (near ? 0.8 : close ? 0.5 : 0) - (been ? 0.9 : 0) + (s.sets.some((f) => !p.flags.includes(f)) ? 0.4 : 0) + (quest ? 0.3 : 0),
         act: { do: "scene", location: loc.id, scene: s.key },
       });
     }
@@ -208,6 +210,23 @@ export function learn(p: FlowProgress, x: Proposal, took: boolean): FlowProgress
   const w = p.weights[x.kind] ?? 1;
   const weights = { ...p.weights, [x.kind]: Math.round(Math.min(1.5, Math.max(0.5, w + (took ? 0.05 : -0.05))) * 100) / 100 };
   return { ...p, weights, dismissed: took ? p.dismissed : [...p.dismissed, x.id].slice(-300) };
+}
+
+/**
+ * The scenes printed nearest to this one on the location's map (labels' distance, nearest pair when an area is
+ * printed twice), closest first. Straight-line: a wall between them isn't seen, so it's a hint, not a route.
+ */
+export function nearOnMap(loc: FlowLocation, key: string, n = 3): string[] {
+  const pins = loc.map?.pins ?? [];
+  const mine = pins.filter((q) => q.scene === key);
+  if (!mine.length) return [];
+  const best = new Map<string, number>();
+  for (const q of pins) {
+    if (q.scene === key) continue;
+    const d = Math.min(...mine.map((m) => Math.hypot(m.x - q.x, m.y - q.y)));
+    if (d < (best.get(q.scene) ?? Infinity)) best.set(q.scene, d);
+  }
+  return [...best.entries()].sort((a, b) => a[1] - b[1]).slice(0, n).map(([k]) => k);
 }
 
 /** Which flow scene an adventure area (encounter) belongs to: same key, or the same name for unkeyed scenes. */

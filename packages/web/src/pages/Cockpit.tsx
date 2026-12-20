@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  areaGroups, goTo, learn, locationOf, normalizeCharacter, normalizeSettings, proposals, resolveScene, sceneForArea, sceneOf,
+  areaGroups, goTo, learn, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, proposals, resolveScene, sceneForArea, sceneOf,
   setFlags, setQuest, startChapter, unsetFlag, type FlowProgress, type Proposal, type QuestState,
 } from "@dnd/engine";
 import type { AdventureFlow } from "@dnd/schema";
@@ -20,6 +20,7 @@ import type { Json } from "../lib/database.types";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { useFate } from "./Fate";
 import { outcomeOf, storyOf } from "../lib/story";
+import { FlowMapCard } from "../components/FlowMap";
 import { NarratedText, NarrationControls, NarrationError, NarrationPanel, useNarration } from "../components/Narration";
 
 /** The scene's read-aloud boxes, with narration (offline voices by default; see components/Narration). */
@@ -132,7 +133,8 @@ export default function Cockpit() {
   });
 
   const scenesHere = loc ? loc.scenes.filter((s) => s.key !== sc?.key) : [];
-  const linked = new Set(sc?.links ?? []);
+  // the text's links, and when it names fewer than two, the nearest areas on the map
+  const linked = new Set([...(sc?.links ?? []), ...(loc && sc && sc.links.length < 2 ? nearOnMap(loc, sc.key, 2) : [])]);
   const shownScenes = showAll ? scenesHere : scenesHere.filter((s) => linked.has(s.key));
   const questsByState = (st?: QuestState) => flow.quests.filter((q) => p.quests[q.id] === st);
 
@@ -218,7 +220,7 @@ export default function Cockpit() {
                           </li>
                         );
                       })}
-                      {shownScenes.length === 0 && <li className="text-xs text-muted">No marked ways on: see the map, or show all areas.</li>}
+                      {shownScenes.length === 0 && <li className="text-xs text-muted">No marked ways on: show all areas.</li>}
                     </ul>
                   </div>
                 )}
@@ -226,6 +228,10 @@ export default function Cockpit() {
             )}
           </Card>
 
+          {adventure && (loc?.map || flow.region) && (
+            <FlowMapCard flow={flow} book={adventure.source.book.toLowerCase()} p={p} loc={loc} busy={busy}
+              goScene={(l, k) => void change((cur) => goTo(flow, cur, l, k))} goLocation={(l) => void change((cur) => goTo(flow, cur, l))} />
+          )}
           <Card title="What's next" actions={<span className="text-xs text-subtle">the AI proposes, you decide</span>}>
             {list.length === 0 ? <p className="text-sm text-muted">Nothing to suggest here.</p> : (
               <ol className="space-y-2" aria-label="Proposals">

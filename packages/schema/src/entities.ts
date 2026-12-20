@@ -665,6 +665,11 @@ export const FlowScene = z.object({
   rest: z.boolean().optional(),
 });
 export type FlowScene = z.infer<typeof FlowScene>;
+/** Where a printed label sits on one of the adventure's maps (fractions of the image, 0..1 from the top left). */
+export const MapPin = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) });
+/** A location's own map (the adventure's maps[].id) with a pin for each keyed area; an area may be printed twice. */
+export const FlowMap = z.object({ map: Id, pins: z.array(MapPin.extend({ scene: z.string() })).default([]) });
+export type FlowMap = z.infer<typeof FlowMap>;
 export const FlowLocation = z.object({
   id: Id,
   name: Text,
@@ -680,6 +685,7 @@ export const FlowLocation = z.object({
   holy: z.boolean().optional(),
   /** A safe place for a long rest (a town, an inn). */
   rest: z.boolean().optional(),
+  map: FlowMap.optional(),
 });
 export type FlowLocation = z.infer<typeof FlowLocation>;
 export const FlowQuest = z.object({
@@ -721,5 +727,7 @@ export const AdventureFlow = Base.extend({
   locations: z.array(FlowLocation).min(1),
   quests: z.array(FlowQuest).default([]),
   flags: z.array(FlowFlag).default([]),
+  /** The region map with a pin per location (travel). */
+  region: z.object({ map: Id, pins: z.array(MapPin.extend({ location: Id })).default([]) }).optional(),
 });
 export type AdventureFlow = z.infer<typeof AdventureFlow>;

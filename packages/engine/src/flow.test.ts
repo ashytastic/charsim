@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdventureFlow } from "@dnd/schema";
-import { endFight, goTo, learn, normalizeProgress, proposals, resolveScene, setQuest, startChapter, startProgress } from "./flow.ts";
+import { endFight, goTo, learn, nearOnMap, normalizeProgress, proposals, resolveScene, setQuest, startChapter, startProgress } from "./flow.ts";
 
 // an invented adventure (no book content in this public repo)
 const sc = (key: string, name: string, links: string[] = [], extra = {}) => ({ key, name, page: 1, readAloud: [`You see ${name}.`], links, exits: [], sets: [], ...extra });
@@ -76,5 +76,19 @@ describe("flow", () => {
     expect(won.quests).toEqual(["q"]);
     expect(won.chapterDone).toBe("c1");
     expect(won.progress.log.map((l) => l.text)).toContain("Fight won: Lair fight");
+  });
+  it("map pins: nearest areas on the map, and they stand in when the text gives no ways on", () => {
+    const cave = flow.locations.find((l) => l.id === "cave")!;
+    const mapped: AdventureFlow = { ...flow, locations: flow.locations.map((l) => (l.id !== "cave" ? l : {
+      ...l, scenes: l.scenes.map((x) => (x.key === "4" ? x : { ...x, links: [] })),
+      map: { map: "cave", pins: [{ scene: "1", x: 0.1, y: 0.1 }, { scene: "2", x: 0.5, y: 0.5 }, { scene: "3", x: 0.9, y: 0.9 }, { scene: "4", x: 0.15, y: 0.1 }, { scene: "3", x: 0.12, y: 0.2 }] },
+    })) };
+    const loc = mapped.locations.find((l) => l.id === "cave")!;
+    expect(nearOnMap(loc, "1")).toEqual(["4", "3", "2"]); // 3 is printed twice: its nearer label counts
+    expect(nearOnMap(cave, "1")).toEqual([]); // no map
+    const p = goTo(mapped, startProgress(mapped), "cave", "1");
+    const near = proposals(mapped, p, { partyLevel: 1 }).filter((x) => x.kind === "scene");
+    expect(near.slice(0, 2).map((x) => x.id).sort()).toEqual(["scene:cave/3", "scene:cave/4"]);
+    expect(near[0]!.why).toMatch(/Close by on the map/);
   });
 });
