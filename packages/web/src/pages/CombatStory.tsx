@@ -4,14 +4,14 @@
  */
 import { useState } from "react";
 import { Link } from "react-router";
-import type { QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { deploy, foesStanding, squaresOf, type CombatState, type Derived, type Diagonals } from "@dnd/engine";
 import type { StoryData } from "../lib/story";
 import type { Monster } from "@dnd/schema";
 import { combatToken, engineGrid, gridOf, tokensOf, type GridSpec, type MapToken } from "../components/BattleGrid";
 import type { MapRow } from "../components/MapView";
 import { BATTLE_MAPS } from "../lib/battlemaps";
-import { supabase } from "../lib/supabase";
+import { supabase, must } from "../lib/supabase";
 import { Button, Card, Select } from "../components/ui";
 
 /** The story card: where this fight belongs, and ending it (won resolves the scene in the cockpit). */
@@ -55,6 +55,16 @@ export function BattleSetup({ campaignId, qc, maps, state, byId, party, diagonal
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const who = state.combatants.filter((c) => c.kind !== "lair" && !c.out);
+  // a look at the picked map, to match the scene's mood (signed URL to the private image, as MapView does)
+  const shown = pick.startsWith("m:") ? gridded.find((m) => m.id === pick.slice(2)) : undefined;
+  const stockShown = pick.startsWith("b:") ? BATTLE_MAPS.find((b) => b.id === pick.slice(2)) : undefined;
+  const img = shown ? { bucket: shown.bucket, image: shown.image } : stockShown ? { bucket: "adventure-maps", image: `battlemaps/${stockShown.id}.webp` } : undefined;
+  const preview = useQuery({
+    queryKey: ["map-url", img?.bucket, img?.image],
+    enabled: !!img,
+    staleTime: 50 * 60 * 1000,
+    queryFn: async () => must(await supabase.storage.from(img!.bucket).createSignedUrl(img!.image, 3600)).signedUrl,
+  });
   if (!who.length) return null;
 
   const place = async () => {
@@ -102,6 +112,11 @@ export function BattleSetup({ campaignId, qc, maps, state, byId, party, diagonal
         <Button disabled={busy} onClick={() => void place()}>Place everyone</Button>
       </div>
       {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
+      <div className="mt-3 flex h-64 items-center justify-center overflow-hidden rounded-md border border-line bg-surface sm:h-80" aria-label="Map preview">
+        {preview.data
+          ? <img key={preview.data} src={preview.data} alt={`Preview of ${shown?.name ?? stockShown?.name ?? "the map"}`} className="h-full w-full object-contain" />
+          : <span className="text-xs text-subtle">{preview.isError ? "Couldn't load the preview." : "Loading the preview…"}</span>}
+      </div>
     </Card>
   );
 }
