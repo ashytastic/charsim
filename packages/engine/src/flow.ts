@@ -164,7 +164,9 @@ export function proposals(flow: AdventureFlow, p: FlowProgress, ctx: FlowContext
       out.push({ id: `quest:${q.id}`, kind: "quest", title: `Quest: ${q.name}`, why: `${q.giver}${q.reward ? ` · ${q.reward}` : ""} — ${q.summary}`, score: BASE.quest + (here ? 0.8 : -0.4), act: { do: "quest", quest: q.id } });
     }
     // travel
-    const exits = [...loc.exits, ...(sc?.exits ?? [])].filter((e) => exitOpen(p, e));
+    // the scene's own ways out first: they are what the text offers from here
+    const own = new Set(sc?.exits ?? []);
+    const exits = [...(sc?.exits ?? []), ...loc.exits].filter((e) => exitOpen(p, e));
     const seenLoc = new Set<string>();
     for (const e of exits) {
       if (seenLoc.has(e.location) || e.location === loc.id) continue;
@@ -177,7 +179,7 @@ export function proposals(flow: AdventureFlow, p: FlowProgress, ctx: FlowContext
       out.push({
         id: `travel:${to.id}`, kind: "travel", title: `${e.label ? `${e.label}: ` : "Travel to "}${to.name}`,
         why: forQuest.length ? `For ${forQuest.map((q) => q.name).join(", ")}` : inChapter ? (been ? "Part of this chapter; visited" : "Part of this chapter") : been ? "Visited before" : "Another lead",
-        score: BASE.travel + (forQuest.length ? 1.2 : 0) + (inChapter && !been ? 0.5 : 0) - (been && !forQuest.length ? 0.6 : 0) + (e.scene ? 0.3 : 0),
+        score: BASE.travel + (forQuest.length ? 1.2 : 0) + (inChapter && !been ? 0.5 : 0) - (been && !forQuest.length ? 0.6 : 0) + (e.scene ? 0.3 : 0) + (own.has(e) ? 1 : 0),
         act: { do: "travel", location: to.id, ...(e.scene ? { scene: e.scene } : {}) },
       });
     }
@@ -235,11 +237,15 @@ export function mapSheets(loc: FlowLocation | undefined): FlowMap[] {
 }
 
 /**
- * Which flow scene an adventure area (encounter) belongs to: same key; for unkeyed areas, a scene that lists it, the
+ * Which flow scene an adventure area (encounter) belongs to: same key (or a sub-area's room); for unkeyed areas, a scene that lists it, the
  * same name, or the name before a colon ("The Gate: second wave" is played in "The Gate").
  */
 export function sceneForArea(loc: FlowLocation, area: { key?: string; name: string }): FlowScene | undefined {
-  if (area.key) return loc.scenes.find((s) => s.key === area.key);
+  if (area.key) {
+    // a sub-area ("4C") is played in its room ("4") when the flow has no scene of its own for it
+    const parent = area.key.replace(/(?<=\d)[A-Z]+$/, "");
+    return loc.scenes.find((s) => s.key === area.key) ?? (parent !== area.key ? loc.scenes.find((s) => s.key === parent) : undefined);
+  }
   const n = area.name.toLowerCase(), head = n.split(":")[0]!.trim();
   return loc.scenes.find((s) => s.areas?.some((a) => a.toLowerCase() === n))
     ?? loc.scenes.find((s) => s.name.toLowerCase() === n)

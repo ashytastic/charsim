@@ -28,9 +28,12 @@ function useMapUrl(path: string | undefined) {
   });
 }
 
-/** A sheet's tab label: the map's name without the location's ("Keep, Level 2" → "Level 2"). */
-const sheetLabel = (name: string | undefined, loc: FlowLocation, i: number) =>
-  name?.includes(", ") ? name.slice(name.lastIndexOf(", ") + 2) : i ? `Sheet ${i + 1}` : loc.name;
+/** A sheet's tab label: the map's name without the location's ("Keep, Level 2" → "Level 2", "Keep Cellars" → "Cellars"). */
+const sheetLabel = (name: string | undefined, loc: FlowLocation, i: number) => {
+  if (name?.includes(", ")) return name.slice(name.lastIndexOf(", ") + 2);
+  if (name && name !== loc.name && name.startsWith(`${loc.name} `)) return name.slice(loc.name.length + 1);
+  return name && (name !== loc.name || !i) ? name : i ? `Sheet ${i + 1}` : loc.name;
+};
 
 export function FlowMapCard({ flow, book, p, loc, goScene, goLocation, busy, mapNames }: {
   flow: AdventureFlow; book: string; p: FlowProgress; loc?: FlowLocation; busy: boolean;
@@ -38,10 +41,12 @@ export function FlowMapCard({ flow, book, p, loc, goScene, goLocation, busy, map
   /** map id → the adventure's name for it (sheet tabs). */
   mapNames?: Record<string, string>;
 }) {
-  // "here" opens the sheet with the party's scene; a sheet picked by hand holds until the party moves
+  // "here" opens the sheet with the party's scene; a sheet picked by hand holds until the party moves, the region
+  // until it goes somewhere else
   const [picked, setPicked] = useState<{ tab: "here" | "region" | number; at: string }>({ tab: "here", at: "" });
   const at = `${p.location}/${p.scene ?? ""}`;
-  const tabState = typeof picked.tab === "number" && picked.at !== at ? "here" : picked.tab;
+  const moved = typeof picked.tab === "number" ? picked.at !== at : picked.tab === "region" && picked.at.split("/")[0] !== p.location;
+  const tabState = moved ? "here" : picked.tab;
   const setTab = (t: "here" | "region" | number) => setPicked({ tab: t, at });
   const sheets = mapSheets(loc);
   const atSheet = Math.max(0, sheets.findIndex((m) => m.pins.some((q) => q.scene === p.scene)));

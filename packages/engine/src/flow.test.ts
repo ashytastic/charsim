@@ -48,6 +48,15 @@ describe("flow", () => {
     expect(proposals(flow, p, { partyLevel: 1, advancement: "milestone" }).map((x) => x.id)).toContain("level:2");
     expect(proposals(flow, p, { partyLevel: 2, advancement: "milestone" }).map((x) => x.id)).not.toContain("level:3");
   });
+  it("a scene's own way out outranks the unexplored areas around it", () => {
+    const cave = flow.locations.find((l) => l.id === "cave")!;
+    const withDoor: AdventureFlow = { ...flow, locations: flow.locations.map((l) => (l === cave ? { ...l, scenes: l.scenes.map((s) => (s.key === "4" ? { ...s, exits: [{ location: "town", label: "Climb out" }] } : s)) } : l)) };
+    const p = goTo(withDoor, startProgress(withDoor), "cave", "4");
+    const xs = proposals(withDoor, p, { partyLevel: 1 });
+    const out = xs.find((x) => x.id === "travel:town")!;
+    expect(out.title).toBe("Climb out: Town"); // an unvisited place the scene itself leads to
+    expect(xs.indexOf(out)).toBeLessThan(xs.findIndex((x) => x.kind === "scene"));
+  });
   it("offers fate beats for queued revivals in safe and holy places", () => {
     let p = goTo(flow, startProgress(flow), "town", "temple");
     const ids = proposals(flow, p, { partyLevel: 2, revivals: 1 }).map((x) => x.id);
@@ -107,5 +116,8 @@ describe("flow", () => {
     expect(sceneForArea(town, { name: "mob at the doors" })?.key).toBe("temple");
     expect(sceneForArea(town, { name: "Market" })).toBeUndefined();
     expect(sceneForArea(town, { key: "inn", name: "Whatever" })?.key).toBe("inn");
+    const cave = flow.locations.find((l) => l.id === "cave")!;
+    expect(sceneForArea(cave, { key: "2B", name: "Alcove" })?.key).toBe("2"); // a sub-area falls back to its room
+    expect(sceneForArea(cave, { key: "9", name: "Nowhere" })).toBeUndefined();
   });
 });
