@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { nearOnMap, type FlowProgress } from "@dnd/engine";
+import { mapSheets, nearOnMap, type FlowProgress } from "@dnd/engine";
 import type { AdventureFlow, FlowLocation } from "@dnd/schema";
 import { supabase, must } from "../lib/supabase";
 import { Card } from "./ui";
@@ -28,18 +28,32 @@ function useMapUrl(path: string | undefined) {
   });
 }
 
-export function FlowMapCard({ flow, book, p, loc, goScene, goLocation, busy }: {
+/** A sheet's tab label: the map's name without the location's ("Keep, Level 2" → "Level 2"). */
+const sheetLabel = (name: string | undefined, loc: FlowLocation, i: number) =>
+  name?.includes(", ") ? name.slice(name.lastIndexOf(", ") + 2) : i ? `Sheet ${i + 1}` : loc.name;
+
+export function FlowMapCard({ flow, book, p, loc, goScene, goLocation, busy, mapNames }: {
   flow: AdventureFlow; book: string; p: FlowProgress; loc?: FlowLocation; busy: boolean;
   goScene: (location: string, scene: string) => void; goLocation: (location: string) => void;
+  /** map id → the adventure's name for it (sheet tabs). */
+  mapNames?: Record<string, string>;
 }) {
-  const [tabState, setTab] = useState<"here" | "region">("here");
-  const tab = tabState === "here" && loc?.map ? "here" : flow.region ? "region" : "here";
+  // "here" opens the sheet with the party's scene; a sheet picked by hand holds until the party moves
+  const [picked, setPicked] = useState<{ tab: "here" | "region" | number; at: string }>({ tab: "here", at: "" });
+  const at = `${p.location}/${p.scene ?? ""}`;
+  const tabState = typeof picked.tab === "number" && picked.at !== at ? "here" : picked.tab;
+  const setTab = (t: "here" | "region" | number) => setPicked({ tab: t, at });
+  const sheets = mapSheets(loc);
+  const atSheet = Math.max(0, sheets.findIndex((m) => m.pins.some((q) => q.scene === p.scene)));
+  const sheetIx = typeof tabState === "number" && tabState < sheets.length ? tabState : atSheet;
+  const tab = tabState !== "region" && sheets.length ? "here" : flow.region ? "region" : "here";
+  const sheet = sheets[sheetIx];
   const sc = loc?.scenes.find((s) => s.key === p.scene);
   let pins: Pin[] = [], map: string | undefined;
-  if (tab === "here" && loc?.map) {
-    map = loc.map.map;
+  if (tab === "here" && loc && sheet) {
+    map = sheet.map;
     const next = new Set([...(sc?.links ?? []), ...(sc && (sc.links.length < 2) ? nearOnMap(loc, sc.key, 2) : [])]);
-    pins = loc.map.pins.map((q, i) => {
+    pins = sheet.pins.map((q, i) => {
       const s = loc.scenes.find((x) => x.key === q.scene);
       const state: Pin["state"] = q.scene === p.scene ? "here" : p.resolved.includes(`${loc.id}/${q.scene}`) ? "done" : next.has(q.scene) ? "next" : (p.visited[loc.id] ?? []).includes(q.scene) ? "seen" : "other";
       return { id: `${q.scene}:${i}`, label: /^\d/.test(q.scene) ? q.scene : "", name: s ? `${/^\d/.test(s.key) ? `${s.key}. ` : ""}${s.name}` : q.scene, x: q.x, y: q.y, state };
@@ -64,7 +78,10 @@ export function FlowMapCard({ flow, book, p, loc, goScene, goLocation, busy }: {
   return (
     <Card title="Map" collapseKey="cockpit-map" actions={
       <span className="flex gap-1 text-xs" role="tablist" aria-label="Which map">
-        {loc?.map && <button type="button" role="tab" aria-selected={tab === "here"} className={`rounded px-2 py-0.5 ${tab === "here" ? "bg-accent text-white" : "text-muted hover:text-accent"}`} onClick={() => setTab("here")}>{loc.name}</button>}
+        {loc && sheets.map((m, i) => {
+          const on = tab === "here" && i === sheetIx;
+          return <button key={m.map} type="button" role="tab" aria-selected={on} className={`rounded px-2 py-0.5 ${on ? "bg-accent text-white" : "text-muted hover:text-accent"}`} onClick={() => setTab(i)}>{sheets.length > 1 ? sheetLabel(mapNames?.[m.map], loc, i) : loc.name}</button>;
+        })}
         {flow.region && <button type="button" role="tab" aria-selected={tab === "region"} className={`rounded px-2 py-0.5 ${tab === "region" ? "bg-accent text-white" : "text-muted hover:text-accent"}`} onClick={() => setTab("region")}>Region</button>}
       </span>
     }>

@@ -663,6 +663,8 @@ export const FlowScene = z.object({
   note: z.string().optional(),
   holy: z.boolean().optional(),
   rest: z.boolean().optional(),
+  /** The adventure's areas (encounters) played here when their names differ from the scene's. */
+  areas: z.array(z.string()).optional(),
 });
 export type FlowScene = z.infer<typeof FlowScene>;
 /** Where a printed label sits on one of the adventure's maps (fractions of the image, 0..1 from the top left). */
@@ -686,6 +688,8 @@ export const FlowLocation = z.object({
   /** A safe place for a long rest (a town, an inn). */
   rest: z.boolean().optional(),
   map: FlowMap.optional(),
+  /** More map sheets for the location (other floors), pinned like map. */
+  sheets: z.array(FlowMap).optional(),
 });
 export type FlowLocation = z.infer<typeof FlowLocation>;
 export const FlowQuest = z.object({

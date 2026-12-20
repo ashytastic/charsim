@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdventureFlow } from "@dnd/schema";
-import { endFight, goTo, learn, nearOnMap, normalizeProgress, proposals, resolveScene, setQuest, startChapter, startProgress } from "./flow.ts";
+import { endFight, goTo, learn, mapSheets, nearOnMap, normalizeProgress, proposals, resolveScene, sceneForArea, setQuest, startChapter, startProgress } from "./flow.ts";
 
 // an invented adventure (no book content in this public repo)
 const sc = (key: string, name: string, links: string[] = [], extra = {}) => ({ key, name, page: 1, readAloud: [`You see ${name}.`], links, exits: [], sets: [], ...extra });
@@ -90,5 +90,22 @@ describe("flow", () => {
     const near = proposals(mapped, p, { partyLevel: 1 }).filter((x) => x.kind === "scene");
     expect(near.slice(0, 2).map((x) => x.id).sort()).toEqual(["scene:cave/3", "scene:cave/4"]);
     expect(near[0]!.why).toMatch(/Close by on the map/);
+  });
+  it("map sheets: nearest areas on the scene's own sheet (floors)", () => {
+    const cave = flow.locations.find((l) => l.id === "cave")!;
+    const floors = { ...cave, map: { map: "cave-1", pins: [{ scene: "1", x: 0.1, y: 0.1 }, { scene: "2", x: 0.9, y: 0.9 }] },
+      sheets: [{ map: "cave-2", pins: [{ scene: "3", x: 0.1, y: 0.1 }, { scene: "4", x: 0.12, y: 0.12 }] }] };
+    expect(mapSheets(floors).map((m) => m.map)).toEqual(["cave-1", "cave-2"]);
+    expect(mapSheets(cave)).toEqual([]);
+    expect(nearOnMap(floors, "3")).toEqual(["4"]); // 1 is as close on paper, but on the other floor
+    expect(nearOnMap(floors, "1")).toEqual(["2"]);
+  });
+  it("matches unkeyed encounters to scenes by listed name, name, or the name before a colon", () => {
+    const town = { ...flow.locations.find((l) => l.id === "town")!, scenes: [sc("inn", "Inn"), sc("temple", "Temple", [], { areas: ["Mob at the doors"] })] };
+    expect(sceneForArea(town, { name: "Inn" })?.key).toBe("inn");
+    expect(sceneForArea(town, { name: "Inn: the brawl" })?.key).toBe("inn");
+    expect(sceneForArea(town, { name: "mob at the doors" })?.key).toBe("temple");
+    expect(sceneForArea(town, { name: "Market" })).toBeUndefined();
+    expect(sceneForArea(town, { key: "inn", name: "Whatever" })?.key).toBe("inn");
   });
 });

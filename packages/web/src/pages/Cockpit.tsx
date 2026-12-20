@@ -80,7 +80,7 @@ export default function Cockpit() {
   );
   if (!settings.adventure) return <div className="space-y-4">{header}<Card><p className="text-sm">Pick the adventure you're running in <Link className="text-accent hover:underline" to={`/campaign/${id}/settings`}>Campaign settings</Link> to use the cockpit.</p></Card></div>;
   if (flows.isLoading || adventures.isLoading || monsters.isLoading || prog.isLoading || fate.isLoading) return <Spinner />;
-  if (!flow) return <div className="space-y-4">{header}<Card><p className="text-sm">The cockpit doesn't know this adventure's flow yet. So far: Lost Mine of Phandelver.</p></Card></div>;
+  if (!flow) return <div className="space-y-4">{header}<Card><p className="text-sm">The cockpit doesn't know this adventure's flow yet.{flows.data?.length ? ` So far: ${flows.data.map((f) => f.name).sort().join(", ")}.` : ""}</p></Card></div>;
   if (!prog.data) return <ErrorText error={prog.error ?? "Couldn't load the campaign's progress"} />;
 
   const p = prog.data;
@@ -229,7 +229,7 @@ export default function Cockpit() {
           </Card>
 
           {adventure && (loc?.map || flow.region) && (
-            <FlowMapCard flow={flow} book={adventure.source.book.toLowerCase()} p={p} loc={loc} busy={busy}
+            <FlowMapCard flow={flow} book={adventure.source.book.toLowerCase()} p={p} loc={loc} busy={busy} mapNames={Object.fromEntries(adventure.maps.map((m) => [m.id, m.name]))}
               goScene={(l, k) => void change((cur) => goTo(flow, cur, l, k))} goLocation={(l) => void change((cur) => goTo(flow, cur, l))} />
           )}
           <Card title="What's next" actions={<span className="text-xs text-subtle">the AI proposes, you decide</span>}>

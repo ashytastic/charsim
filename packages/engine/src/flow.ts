@@ -4,7 +4,7 @@
  * it: progress state, moving between scenes, resolving them (flags, quests, chapters), and proposals for the DM —
  * scored, with per-kind weights nudged by what the DM takes or dismisses. The AI proposes; the DM decides.
  */
-import type { AdventureFlow, FlowExit, FlowLocation, FlowScene } from "@dnd/schema";
+import type { AdventureFlow, FlowExit, FlowLocation, FlowMap, FlowScene } from "@dnd/schema";
 
 export type QuestState = "offered" | "accepted" | "done" | "declined";
 export type FlowProgress = {
@@ -217,7 +217,7 @@ export function learn(p: FlowProgress, x: Proposal, took: boolean): FlowProgress
  * printed twice), closest first. Straight-line: a wall between them isn't seen, so it's a hint, not a route.
  */
 export function nearOnMap(loc: FlowLocation, key: string, n = 3): string[] {
-  const pins = loc.map?.pins ?? [];
+  const pins = mapSheets(loc).find((m) => m.pins.some((q) => q.scene === key))?.pins ?? [];
   const mine = pins.filter((q) => q.scene === key);
   if (!mine.length) return [];
   const best = new Map<string, number>();
@@ -229,7 +229,20 @@ export function nearOnMap(loc: FlowLocation, key: string, n = 3): string[] {
   return [...best.entries()].sort((a, b) => a[1] - b[1]).slice(0, n).map(([k]) => k);
 }
 
-/** Which flow scene an adventure area (encounter) belongs to: same key, or the same name for unkeyed scenes. */
+/** A location's map sheets: its main map, then the others (floors). */
+export function mapSheets(loc: FlowLocation | undefined): FlowMap[] {
+  return loc ? [...(loc.map ? [loc.map] : []), ...(loc.sheets ?? [])] : [];
+}
+
+/**
+ * Which flow scene an adventure area (encounter) belongs to: same key; for unkeyed areas, a scene that lists it, the
+ * same name, or the name before a colon ("The Gate: second wave" is played in "The Gate").
+ */
 export function sceneForArea(loc: FlowLocation, area: { key?: string; name: string }): FlowScene | undefined {
-  return area.key ? loc.scenes.find((s) => s.key === area.key) : loc.scenes.find((s) => s.name.toLowerCase() === area.name.toLowerCase()) ?? (loc.scenes.length === 1 ? loc.scenes[0] : undefined);
+  if (area.key) return loc.scenes.find((s) => s.key === area.key);
+  const n = area.name.toLowerCase(), head = n.split(":")[0]!.trim();
+  return loc.scenes.find((s) => s.areas?.some((a) => a.toLowerCase() === n))
+    ?? loc.scenes.find((s) => s.name.toLowerCase() === n)
+    ?? loc.scenes.find((s) => s.name.toLowerCase() === head)
+    ?? (loc.scenes.length === 1 ? loc.scenes[0] : undefined);
 }
