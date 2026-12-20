@@ -5,8 +5,18 @@ import type { AdventureFlow } from "@cs/schema";
 import { supabase } from "./supabase";
 import type { Json } from "./database.types";
 
+// saves to one campaign run one after another: each reads what the last one wrote, so quick clicks lose nothing
+const queue = new Map<string, Promise<unknown>>();
+
 /** Apply a change to the latest saved copy (update or insert: the DM may update only `data`). */
-export async function saveFlow(qc: QueryClient, campaignId: string, flow: AdventureFlow, fn: (p: FlowProgress) => FlowProgress): Promise<FlowProgress> {
+export function saveFlow(qc: QueryClient, campaignId: string, flow: AdventureFlow, fn: (p: FlowProgress) => FlowProgress): Promise<FlowProgress> {
+  const next = (queue.get(campaignId) ?? Promise.resolve()).catch(() => undefined).then(() => writeFlow(qc, campaignId, flow, fn));
+  queue.set(campaignId, next);
+  void next.finally(() => { if (queue.get(campaignId) === next) queue.delete(campaignId); }).catch(() => undefined);
+  return next;
+}
+
+async function writeFlow(qc: QueryClient, campaignId: string, flow: AdventureFlow, fn: (p: FlowProgress) => FlowProgress): Promise<FlowProgress> {
   const row = await supabase.from("campaign_flow").select("data").eq("campaign_id", campaignId).maybeSingle();
   if (row.error) throw new Error(row.error.message);
   const next = fn(normalizeProgress(row.data?.data, flow));

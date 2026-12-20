@@ -57,6 +57,16 @@ describe("flow", () => {
     expect(out.title).toBe("Climb out: Town"); // an unvisited place the scene itself leads to
     expect(xs.indexOf(out)).toBeLessThan(xs.findIndex((x) => x.kind === "scene"));
   });
+
+  it("once a scene is played, its way out leads even back to a place already visited", () => {
+    const cave = flow.locations.find((l) => l.id === "cave")!;
+    const withDoor: AdventureFlow = { ...flow, locations: flow.locations.map((l) => (l === cave ? { ...l, scenes: l.scenes.map((s) => (s.key === "4" ? { ...s, exits: [{ location: "road", label: "Back up" }] } : s)) } : l)) };
+    let p = goTo(withDoor, startProgress(withDoor), "cave", "4"); // the road was the start: visited
+    const before = proposals(withDoor, p, { partyLevel: 1 });
+    expect(before.findIndex((x) => x.id === "travel:road")).toBeGreaterThan(before.findIndex((x) => x.kind === "scene"));
+    p = resolveScene(withDoor, p, "cave", "4").progress;
+    expect(proposals(withDoor, p, { partyLevel: 1 })[0]!.id).toBe("travel:road");
+  });
   it("offers fate beats for queued revivals in safe and holy places", () => {
     let p = goTo(flow, startProgress(flow), "town", "temple");
     const ids = proposals(flow, p, { partyLevel: 2, revivals: 1 }).map((x) => x.id);

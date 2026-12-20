@@ -167,8 +167,9 @@ export function proposals(flow: AdventureFlow, p: FlowProgress, ctx: FlowContext
       out.push({ id: `quest:${q.id}`, kind: "quest", title: `Quest: ${q.name}`, why: `${q.giver}${q.reward ? ` · ${q.reward}` : ""} — ${q.summary}`, score: BASE.quest + (here ? 0.8 : -0.4), act: { do: "quest", quest: q.id } });
     }
     // travel
-    // the scene's own ways out first: they are what the text offers from here
+    // the scene's own ways out first: they are what the text offers from here, and once it is played, they lead on
     const own = new Set(sc?.exits ?? []);
+    const played = !!(loc && sc && p.resolved.includes(`${loc.id}/${sc.key}`));
     const exits = [...(sc?.exits ?? []), ...loc.exits].filter((e) => exitOpen(p, e));
     const seenLoc = new Set<string>();
     for (const e of exits) {
@@ -182,7 +183,7 @@ export function proposals(flow: AdventureFlow, p: FlowProgress, ctx: FlowContext
       out.push({
         id: `travel:${to.id}`, kind: "travel", title: `${e.label ? `${e.label}: ` : "Travel to "}${to.name}`,
         why: forQuest.length ? `For ${forQuest.map((q) => q.name).join(", ")}` : inChapter ? (been ? "Part of this chapter; visited" : "Part of this chapter") : been ? "Visited before" : "Another lead",
-        score: BASE.travel + (forQuest.length ? 1.2 : 0) + (inChapter && !been ? 0.5 : 0) - (been && !forQuest.length ? 0.6 : 0) + (e.scene ? 0.3 : 0) + (own.has(e) ? 1 : 0),
+        score: BASE.travel + (forQuest.length ? 1.2 : 0) + (inChapter && !been ? 0.5 : 0) - (been && !forQuest.length ? 0.6 : 0) + (e.scene ? 0.3 : 0) + (own.has(e) ? (played ? 2 : 1) : 0),
         act: { do: "travel", location: to.id, ...(e.scene ? { scene: e.scene } : {}) },
       });
     }
