@@ -37,7 +37,7 @@ export default function Login() {
   return (
     <div className="mx-auto mt-16 max-w-sm px-4">
       <ThemeToggle className="fixed top-3 right-3" />
-      <h1 className="mb-6 text-center text-2xl font-bold">DnD Character Simulator</h1>
+      <h1 className="mb-6 text-center text-2xl font-bold">Campaignion</h1>
       <Card title={title}>
         <form onSubmit={submit} className="space-y-3">
           {mode === "sign-up" && <Field label="Display name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required autoComplete="nickname" />}

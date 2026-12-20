@@ -16,7 +16,7 @@ export default function Layout() {
     <div className="min-h-dvh">
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2 px-4 py-2">
-          <Link to="/" className="mr-2 font-bold text-accent">DnD Character Simulator</Link>
+          <Link to="/" className="mr-2 font-bold text-accent">Campaignion</Link>
           <nav className="flex gap-1">
             <NavLink to="/" end className={link}>Campaigns</NavLink>
             {profile.data?.is_admin && <NavLink to="/admin" className={link}>Admin</NavLink>}

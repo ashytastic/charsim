@@ -1,75 +1,68 @@
-# DnD Character Simulator — Spec (agreed 2026-12-16)
+# Campaignion: spec
 
-Private web app for one D&D 5e (2014) table: character builder + living sheet first,
-random character generator and DM encounter generator second, build simulation last.
+Campaignion is a private web app for one tabletop RPG group: a **campaign companion** for the players and the game
+master. It started as a character builder and a living character sheet, and grew into a toolkit for running the whole
+campaign: encounters, fights on a battle grid, maps, and an assistant game master that helps steer the story.
 
-## Repos and content
-- `app/` — **public** repo (GitHub Pages). Code only. Never contains book text.
-- `data/` — **private** repo. Extracted book content (JSON), page-text cache, extraction
-  and validation scripts. Seeded into Supabase; reaches users only behind login.
-- Source PDFs live in `../5e/` (scanned copies the owner owns) and are never committed anywhere.
-- Rules are 2014 5e **as printed** in the owner's books. Every entity carries `source: {book, page}`
-  (printed page number).
+## Repositories and content
+- This repository is **public** and holds code only. It contains no rules text or other game content.
+- Game content lives in a separate **private** repository, together with the tools that prepare and check it. It
+  reaches users only through the backend, after sign-in, and only for members of a campaign.
+- Every piece of content keeps a reference to where it came from, so each number can be traced back.
 
-## Content waves
-- **Wave A (character creation)**: races/subraces, classes, subclasses, backgrounds, feats,
-  spells, basic PHB gear (weapons, armor, adventuring gear, packs, tools).
-  Book order: PHB → XGE → TCE → VGM → MToF → SCAG → EEPC → ERLW/GGR/Tortle (races + Artificer).
-  Each book goes live once it passes validation.
-- **Wave B**: DMG magic items, MM beasts/stat blocks, treasure + encounter tables, remaining items.
-- No UA / homebrew races, classes or subclasses in v1 (schema supports `source.kind`).
-  Homebrew **items** in v1 via an in-app questionnaire (admin/DM, campaign-scoped).
-
-## Accounts (Supabase)
-- One global admin. Admin creates campaigns, generates single-use license codes bound to a
-  campaign (14-day expiry), appoints DMs per campaign, revokes players.
-- Revocation archives characters (hidden from player, read-only to admin/DM, restorable).
-- Roles are per campaign (DM in one, player in another).
-- DM: party view, can override any resource (slots, charges, HP...).
+## Accounts
+- One site admin. The admin creates campaigns, makes single-use invite codes for a campaign (valid for 14 days),
+  chooses each campaign's game master and can remove players.
+- Removing a player archives their characters: hidden from the player, read-only for the admin and game master,
+  restorable.
+- Roles belong to a campaign: someone can run one campaign and play in another.
 
 ## Campaign settings
-Allowed books; stat generation (point buy / array / rolled); feats; multiclassing; variant human;
-Tasha's custom origin + optional class features; encumbrance variant; XP vs milestone;
-starting level; starting equipment (packages vs gold).
+Which content sources are allowed, how characters are created and advance, optional rules, starting equipment, grid
+movement, the published adventure being run, and how gentle the assistant is in fights.
 
-## Engine
-Auto-calc everything with visible manual overrides. Multiclassing from day one. All limited
-resources with recharge (short/long/dawn), short & long rest buttons incl. hit dice spending.
-Prepared/known/spellbook casting, rituals, upcasting. Equipped items apply structured modifiers;
-attunement max 3. Currency per coin type (+ weight with encumbrance). HP/temp HP/death saves/
-conditions/exhaustion/concentration. Optional click-to-roll dice. Print view.
-Wild Shape + companions arrive with Wave B.
+## The engine
+- Calculates everything on a character from their choices and equipment, with visible manual overrides.
+- Tracks every limited resource and when it comes back, rests, hit points and conditions, magic items and their charges,
+  coins and carried weight.
+- Optional click-to-roll dice, or the player's own dice with the result typed in.
+- Pure, unit-tested functions, shared by every page.
 
-## Encounters (DM)
-DMG XP thresholds; easy/moderate/difficult → easy/medium/hard; risk-of-death toggle bumps one tier
-(difficult+death = deadly) and favours dangerous monsters. Party strength adjusted for magic items;
-optional "worn down" checkbox. Environment filters, per-monster reroll, saved to campaign.
-Rewards from DMG treasure tables, editable, pushed into player inventories; XP in XP mode.
-Combat tracker (done): initiative order, rounds, monster HP/conditions/notes saved with the encounter; PC damage via their sheets.
+## Game master tools
+- **Encounters**: built or generated for the party's strength, with treasure and rewards handed straight to the
+  characters.
+- **Combat tracker**: turn order, rounds, monster health and conditions. Players' attacks and spells reach the monsters,
+  and monster attacks reach the players' sheets, which resolve them.
+- **Maps**: fog of war shared live with the players; battle maps with a grid, terrain and tokens.
+- **Assistant game master**: suggestions, never automatic. It plans monster turns on the grid, follows the story of a
+  published adventure (scenes, quests, story flags, chapters), links scenes to the adventure's maps, and offers story
+  interventions instead of senseless deaths. It's plain code in the game master's browser: **no external AI service and
+  no API keys**. It learns only from the game master's own choices.
+- **Narration**: read-aloud text spoken by voices that run on the user's own device.
 
 ## Design
-Modern, dark default + light mode, one accent, serif headings only. Clean main screen
-(header: HP/AC/init/speed/prof/inspiration/conditions; abilities + saves + passive Perception;
-actions + resource counters; rest buttons). Panels: Skills, Spells, Backpack, Features & Traits,
-Proficiencies & Languages, Defenses, Backstory & Personality, Notes (private from DM).
-Phone: bottom nav + full-height sheets. Foldable/tablet: docked side panel. Desktop: up to 2 pinned.
-Clickable prototype signed off before the living sheet is built.
+Modern, dark by default with a light mode, one accent colour, serif headings only. The character sheet keeps the main
+numbers on one clean screen with panels for the rest. Phone: bottom bar and full-height panels. Tablet: one docked panel.
+Desktop: up to two pinned panels.
 
 ## Stack
-Vite + React + TS + Tailwind + TanStack Query; Supabase (auth, Postgres, RLS, realtime, storage);
-GitHub Pages on a subdomain with 404.html SPA redirect; GitHub Action keep-alive ping;
-online-only + web manifest; English UI.
+Vite, React, TypeScript, Tailwind and TanStack Query; Supabase (auth, Postgres with row-level security, realtime,
+storage); GitHub Pages with a 404.html redirect for deep links; a scheduled keep-alive ping. Online only; English UI.
 
 ## Testing
-PHB chapter-1 walkthrough character (Bruenor), plus reference characters per class at
-levels 1/5/11 and two multiclass builds, each number traced to rule + page; owner spot-checks.
+- Engine unit tests use invented examples only (no game content in this repository).
+- The access rules are tested against the database.
+- End-to-end tests drive a real browser through every feature with throwaway accounts.
+- Reference characters are traced number by number against the rules; the owner spot-checks.
 
 ## Milestones
-1. Schema, tooling, PHB Wave A
-2. Accounts, licenses, campaigns
-3. Builder + level-up (Wave A continues book by book in parallel)
-4. Living sheet (prototype first)
-5. Homebrew item questionnaire
-6. Wave B + Wild Shape/companions
-7. Encounter generator
-8. Random character generator
+1. Data schema and content tooling
+2. Accounts, invite codes and campaigns
+3. Character builder and levelling up
+4. Living character sheet (clickable prototype first)
+5. Homebrew magic items
+6. Creatures, magic items, shapechanging and companions
+7. Encounters, treasure and the combat tracker
+8. Random characters with life stories
+9. Assistant game master: battle grid, movement rules, monster turns, fate, story flow, map links, narration
+10. Next: story flows for more adventures, learning from the game master's choices, then a players-only (solo) mode
