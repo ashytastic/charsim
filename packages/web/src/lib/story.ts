@@ -1,5 +1,5 @@
 /** What the cockpit keeps on an encounter it started: the scene it belongs to, and how the fight ended. */
-import type { StoryLink } from "@dnd/engine";
+import type { StoryLink } from "@cs/engine";
 
 /** encounters.data.story: set when the cockpit started the fight. */
 export type StoryData = StoryLink & { label: string };

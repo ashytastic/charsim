@@ -1,4 +1,4 @@
-import type { Spell, SpellDamage } from "@dnd/schema";
+import type { Spell, SpellDamage } from "@cs/schema";
 import type { Content } from "./content.ts";
 import type { Caster } from "./derive.ts";
 

@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { normalizeSettings } from "@dnd/engine";
+import { normalizeSettings } from "@cs/engine";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useAdventures } from "../lib/content";
 import { supabase, must } from "../lib/supabase";

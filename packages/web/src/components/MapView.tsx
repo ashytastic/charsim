@@ -8,7 +8,7 @@ import { Link } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase, must } from "../lib/supabase";
 import type { Json, Tables } from "../lib/database.types";
-import type { Diagonals } from "@dnd/engine";
+import type { Diagonals } from "@cs/engine";
 import { Button, Card, ErrorText, Select, Spinner } from "./ui";
 import { AddTokens, gridOf, GridSetup, tokensOf, useBattle, type GridMode, type GridSpec, type MapToken } from "./BattleGrid";
 

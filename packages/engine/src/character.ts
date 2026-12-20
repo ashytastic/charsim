@@ -1,4 +1,4 @@
-import type { Ability, Effect } from "@dnd/schema";
+import type { Ability, Effect } from "@cs/schema";
 import type { AbilityMethod } from "./settings.ts";
 import type { Companion, WildShapeState } from "./forms.ts";
 

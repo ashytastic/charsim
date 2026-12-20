@@ -1,4 +1,4 @@
-import type { Spell } from "@dnd/schema";
+import type { Spell } from "@cs/schema";
 import { Prose, Source } from "./ui";
 
 const ord = (n: number) => ["", "1st", "2nd", "3rd"][n] ?? `${n}th`;

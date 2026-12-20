@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AdventureFlow } from "@dnd/schema";
+import type { AdventureFlow } from "@cs/schema";
 import { endFight, goTo, learn, mapSheets, nearOnMap, normalizeProgress, proposals, resolveScene, sceneForArea, setQuest, startChapter, startProgress } from "./flow.ts";
 
 // an invented adventure (no book content in this public repo)

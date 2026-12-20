@@ -6,8 +6,8 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ABILITIES, ABILITY_NAMES, signed, titleCase } from "@dnd/engine";
-import { CONDITIONS, DAMAGE_TYPES, MagicItem, RARITIES, type Ability, type Effect } from "@dnd/schema";
+import { ABILITIES, ABILITY_NAMES, signed, titleCase } from "@cs/engine";
+import { CONDITIONS, DAMAGE_TYPES, MagicItem, RARITIES, type Ability, type Effect } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useHomebrewRows } from "../lib/content";
 import { supabase, must } from "../lib/supabase";

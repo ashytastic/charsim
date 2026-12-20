@@ -1,5 +1,5 @@
 // Rules tables (numbers and game terms only; no book prose). PHB 2014 unless noted.
-import type { Ability } from "@dnd/schema";
+import type { Ability } from "@cs/schema";
 
 export const ABILITY_NAMES: Record<Ability, string> = {
   str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma",

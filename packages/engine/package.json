@@ -1,5 +1,5 @@
 {
-  "name": "@dnd/engine",
+  "name": "@cs/engine",
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
@@ -13,7 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@dnd/schema": "*"
+    "@cs/schema": "*"
   },
   "devDependencies": {
     "typescript": "^5.6.0",

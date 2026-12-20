@@ -7,7 +7,7 @@ import { POINT_BUY_SPREADS, generateCharacter, mulberry32 } from "./generator.ts
 import { hasContent, loadRows } from "./load-test-content.ts";
 import { lifeGold, rollOnTable } from "./life.ts";
 import { rollName } from "./names.ts";
-import type { RollTable } from "@dnd/schema";
+import type { RollTable } from "@cs/schema";
 
 it("point-buy spreads cost exactly 27 points", () => {
   for (const s of POINT_BUY_SPREADS) expect(s.reduce((a, v) => a + POINT_BUY_COST[v]!, 0)).toBe(27);

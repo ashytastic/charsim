@@ -1,4 +1,4 @@
-import type { CampaignSettings, CharacterData, Content, Derived } from "@dnd/engine";
+import type { CampaignSettings, CharacterData, Content, Derived } from "@cs/engine";
 import type { Draft } from "../../lib/characters";
 
 export type StepProps = {

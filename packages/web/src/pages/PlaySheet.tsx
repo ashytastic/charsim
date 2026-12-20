@@ -6,13 +6,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Ability, Effect } from "@dnd/schema";
+import type { Ability, Effect } from "@cs/schema";
 import {
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
   newUid, normalizeSettings, rechargeAtDawn, spellRoll, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
   type Companion, type CompanionKind, type CreatureView, type WildShapeState, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
   type Foe,
-} from "@dnd/engine";
+} from "@cs/engine";
 import { useAuth } from "../lib/auth";
 import { useCharacter, useCharacterDraft, type Draft } from "../lib/characters";
 import type { Json } from "../lib/database.types";

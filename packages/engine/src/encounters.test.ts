@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Monster, RollTable } from "@dnd/schema";
+import type { Monster, RollTable } from "@cs/schema";
 import { Content } from "./content.ts";
 import { DEFAULT_SETTINGS } from "./settings.ts";
 import { emptyCharacter } from "./character.ts";

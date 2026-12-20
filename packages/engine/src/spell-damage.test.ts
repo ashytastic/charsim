@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SpellDamage } from "@dnd/schema";
+import type { SpellDamage } from "@cs/schema";
 import { Content } from "./content.ts";
 import { DEFAULT_SETTINGS } from "./settings.ts";
 import { cantripTier, spellRoll } from "./spells.ts";

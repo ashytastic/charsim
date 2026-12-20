@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import {
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, carriedWeight, entryWeight, magicItemView, newUid, profName, rollRecharge, signed, titleCase,
   type CharacterData, type Content, type CustomAttack, type Derived, type InventoryItem,
-} from "@dnd/engine";
+} from "@cs/engine";
 import { cryptoRng } from "../lib/dice";
 import { AddItemDialog } from "./AddItem";
 import { Badge, Button, Card, Disclosure, Prose, Select, Source } from "./ui";

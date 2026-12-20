@@ -6,8 +6,8 @@
  */
 import { useEffect, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { monsterSaves, planTurn, type Combatant, type CombatState, type Derived, type Diagonals, type Leniency, type TurnPlan, type Unit } from "@dnd/engine";
-import type { Ability, Monster, StatEntry } from "@dnd/schema";
+import { monsterSaves, planTurn, type Combatant, type CombatState, type Derived, type Diagonals, type Leniency, type TurnPlan, type Unit } from "@cs/engine";
+import type { Ability, Monster, StatEntry } from "@cs/schema";
 import { engineGrid, gridOf, tokensOf, type MapToken } from "../components/BattleGrid";
 import type { MapRow } from "../components/MapView";
 import { supabase } from "../lib/supabase";

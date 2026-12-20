@@ -1,4 +1,4 @@
-import type { Book } from "@dnd/schema";
+import type { Book } from "@cs/schema";
 
 export type AbilityMethod = "point-buy" | "standard-array" | "rolled" | "manual";
 export type HpMethod = "average" | "roll" | "either";

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { derive, type CharacterData, type Derived } from "@dnd/engine";
+import { derive, type CharacterData, type Derived } from "@cs/engine";
 import { useAuth, useMyCampaigns, useProfile } from "../../lib/auth";
 import { useCharacter, useCharacterDraft, type SaveState } from "../../lib/characters";
 import { useCampaignContent } from "../../lib/content";

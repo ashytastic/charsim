@@ -10,8 +10,8 @@ import {
   ABILITIES, CHOICES, areaGroups, rollAdventureTable, TIERS, TIER_NAMES, applyRewards, crText, emptyCharacter, emptyCoins, evaluate, generate, magicItemView,
   magicStrength, normalizeCharacter, partyBudget, rerollGroup, rollHoard, rollIndividual, signed, splitCoins, targetTier, tidyCoins, titleCase,
   type CharacterData, type Choice, type Coins, type Content, type Group, type InventoryItem, type PartyMember, type RewardItem, type Rewards,
-} from "@dnd/engine";
-import { ADVENTURE_BOOKS, ENVIRONMENTS, type Adventure, type Monster } from "@dnd/schema";
+} from "@cs/engine";
+import { ADVENTURE_BOOKS, ENVIRONMENTS, type Adventure, type Monster } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useAdventures, useCampaignContent, useMonsters, useTables } from "../lib/content";
 import { supabase, must } from "../lib/supabase";
@@ -158,7 +158,7 @@ type Live = { id: string; name: string; owner_id: string; ch: CharacterData };
 
 function Editor({ cur, set, setData, content, monsters, tables, live, xpMode, save, busy, dirty, error, setError, onAwarded }: {
   cur: Editing; set: (fn: (e: Editing) => Editing) => void; setData: (p: Partial<EncounterData>) => void;
-  content: Content; monsters: Monster[]; tables: import("@dnd/schema").RollTable[]; live: Live[]; xpMode: boolean;
+  content: Content; monsters: Monster[]; tables: import("@cs/schema").RollTable[]; live: Live[]; xpMode: boolean;
   save: (next?: Editing) => Promise<void>; busy: boolean; dirty: boolean; error: string | null; setError: (e: string | null) => void; onAwarded: () => void;
 }) {
   const e = cur.data;

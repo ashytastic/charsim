@@ -1,4 +1,4 @@
-import type { NameList } from "@dnd/schema";
+import type { NameList } from "@cs/schema";
 import type { Rng } from "./encounters.ts";
 
 export type RolledName = { name: string; gender: "Male" | "Female" };

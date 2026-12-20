@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { derive } from "@dnd/engine";
+import { derive } from "@cs/engine";
 import { useAuth, useMyCampaigns, useProfile } from "../lib/auth";
 import { useCharacter, useCharacterDraft } from "../lib/characters";
 import { SaveIndicator } from "./builder/Builder";

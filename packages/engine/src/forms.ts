@@ -3,7 +3,7 @@
  * Pact of the Chain p. 107, Beast Master's Ranger's Companion p. 93): which creatures qualify, and the numbers
  * the sheet shows for a creature you become or command.
  */
-import type { Ability, Monster, Skill } from "@dnd/schema";
+import type { Ability, Monster, Skill } from "@cs/schema";
 import { modifier } from "./rules.ts";
 import { ABILITIES, SKILLS, SKILL_ABILITY } from "./derive.ts";
 import type { CharacterData } from "./character.ts";

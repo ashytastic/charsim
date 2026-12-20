@@ -1,7 +1,7 @@
 /** A campaign's place in its book adventure (campaign_flow.data, DM and admin only): load and change it. */
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { normalizeProgress, type FlowProgress } from "@dnd/engine";
-import type { AdventureFlow } from "@dnd/schema";
+import { normalizeProgress, type FlowProgress } from "@cs/engine";
+import type { AdventureFlow } from "@cs/schema";
 import { supabase } from "./supabase";
 import type { Json } from "./database.types";
 

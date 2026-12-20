@@ -4,7 +4,7 @@ import { emptyCharacter, type CharacterData } from "./character.ts";
 import { derive } from "./derive.ts";
 import { spellOptions } from "./spells.ts";
 import { CHAIN_FORMS, FAMILIAR_FORMS, STEED_FORMS, companionOptions, creatureView, wildShapeLimits, wildShapeOptions } from "./forms.ts";
-import type { Monster } from "@dnd/schema";
+import type { Monster } from "@cs/schema";
 import { DEFAULT_SETTINGS } from "./settings.ts";
 import { autoPick, hasContent, loadRows } from "./load-test-content.ts";
 

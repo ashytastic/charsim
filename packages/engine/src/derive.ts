@@ -1,5 +1,5 @@
-import type { Ability, Class, Effect, Feat, Item, Skill, SourceRef, Spell, Subclass } from "@dnd/schema";
-import { evaluateFormula, type FormulaScope } from "@dnd/schema/formula";
+import type { Ability, Class, Effect, Feat, Item, Skill, SourceRef, Spell, Subclass } from "@cs/schema";
+import { evaluateFormula, type FormulaScope } from "@cs/schema/formula";
 import { classLevels, type CharacterData } from "./character.ts";
 import { carriedWeight, magicItemView, type Content } from "./content.ts";
 import {

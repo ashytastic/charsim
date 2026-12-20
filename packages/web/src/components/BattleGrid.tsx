@@ -9,10 +9,10 @@ import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type
 import {
   cover, COVER_BONUS, distanceFt, footprint, movement, opportunityAttacks, setTerrain, squaresOf, terrainAt,
   type BattleGrid, type CreatureSize, type Diagonals, type Square, type TerrainCode, type Token,
-} from "@dnd/engine";
+} from "@cs/engine";
 import { useQuery } from "@tanstack/react-query";
-import type { Combatant, CombatState } from "@dnd/engine";
-import type { Monster } from "@dnd/schema";
+import type { Combatant, CombatState } from "@cs/engine";
+import type { Monster } from "@cs/schema";
 import type { Json } from "../lib/database.types";
 import { supabase, must } from "../lib/supabase";
 import { useMonsters } from "../lib/content";

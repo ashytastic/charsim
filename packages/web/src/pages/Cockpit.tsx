@@ -10,8 +10,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   areaGroups, goTo, learn, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, proposals, resolveScene, sceneForArea, sceneOf,
   setFlags, setQuest, startChapter, unsetFlag, type FlowProgress, type Proposal, type QuestState,
-} from "@dnd/engine";
-import type { AdventureFlow } from "@dnd/schema";
+} from "@cs/engine";
+import type { AdventureFlow } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useFlow } from "../lib/flow";
 import { useAdventures, useCollection, useMonsters } from "../lib/content";

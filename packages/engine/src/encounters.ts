@@ -2,7 +2,7 @@
  * Encounter building (DMG pp. 81–85) and treasure (DMG pp. 133–139).
  * The DMG tables come from the content (`tables` collection), never from this file.
  */
-import type { AdventureGroup, AdventureTable, Monster, RollTable } from "@dnd/schema";
+import type { AdventureGroup, AdventureTable, Monster, RollTable } from "@cs/schema";
 import type { CharacterData, Coins, InventoryItem } from "./character.ts";
 import { magicItemView, type Content } from "./content.ts";
 import { newUid } from "./equipment.ts";

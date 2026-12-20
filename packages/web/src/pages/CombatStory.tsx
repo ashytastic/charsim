@@ -5,9 +5,9 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { deploy, foesStanding, squaresOf, type CombatState, type Derived, type Diagonals } from "@dnd/engine";
+import { deploy, foesStanding, squaresOf, type CombatState, type Derived, type Diagonals } from "@cs/engine";
 import type { StoryData } from "../lib/story";
-import type { Monster } from "@dnd/schema";
+import type { Monster } from "@cs/schema";
 import { combatToken, engineGrid, gridOf, tokensOf, type GridSpec, type MapToken } from "../components/BattleGrid";
 import type { MapRow } from "../components/MapView";
 import { BATTLE_MAPS } from "../lib/battlemaps";

@@ -6,8 +6,8 @@
  */
 import { useState } from "react";
 import { Link } from "react-router";
-import { hitDamage, multiattackPlan, signed, type Combatant, type DamagePart } from "@dnd/engine";
-import type { Monster, StatEntry } from "@dnd/schema";
+import { hitDamage, multiattackPlan, signed, type Combatant, type DamagePart } from "@cs/engine";
+import type { Monster, StatEntry } from "@cs/schema";
 import { Button, Card } from "../components/ui";
 
 export type RollMode = "normal" | "advantage" | "disadvantage";

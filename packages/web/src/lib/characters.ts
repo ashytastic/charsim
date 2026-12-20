@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { merge3, normalizeCharacter, type CharacterData } from "@dnd/engine";
+import { merge3, normalizeCharacter, type CharacterData } from "@cs/engine";
 import { supabase, must, type Tables } from "./supabase";
 import type { Json } from "./database.types";
 

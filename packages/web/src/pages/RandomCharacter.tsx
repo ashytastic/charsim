@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { bookAllowed, derive, generateCharacter, rollName, type AbilityMethod, type Generated, type LifeFact } from "@dnd/engine";
+import { bookAllowed, derive, generateCharacter, rollName, type AbilityMethod, type Generated, type LifeFact } from "@cs/engine";
 import { supabase, must } from "../lib/supabase";
 import type { Json } from "../lib/database.types";
 import { useMyCampaigns } from "../lib/auth";

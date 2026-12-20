@@ -1,4 +1,4 @@
-import { SPELL_LEVEL_NAMES, spellOptions, type Caster } from "@dnd/engine";
+import { SPELL_LEVEL_NAMES, spellOptions, type Caster } from "@cs/engine";
 import { Badge, Card, PickList } from "../../components/ui";
 import { SpellCard } from "../../components/SpellCard";
 import type { StepProps } from "./types";

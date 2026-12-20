@@ -8,7 +8,7 @@
  * surrender when the fight is lost. The weights here are first guesses (our rulings, not book rules); the DM's
  * accept/override is what will tune them later.
  */
-import type { Ability, Monster, StatEntry } from "@dnd/schema";
+import type { Ability, Monster, StatEntry } from "@cs/schema";
 import { areaSquares, cover, COVER_BONUS, distanceFt, footprint, movement, opportunityAttacks, SQUARE_FT, type Area, type BattleGrid, type Square, type Token } from "./grid.ts";
 import { hitDamage, multiattackPlan } from "./monster-turn.ts";
 

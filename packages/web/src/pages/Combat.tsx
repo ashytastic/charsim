@@ -10,8 +10,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   normalizeSettings, fateTriggers, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, endFight, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
-} from "@dnd/engine";
-import { CONDITIONS, DAMAGE_TYPES, type AdventureFlow, type Monster, type StatEntry } from "@dnd/schema";
+} from "@cs/engine";
+import { CONDITIONS, DAMAGE_TYPES, type AdventureFlow, type Monster, type StatEntry } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useCampaignContent, useCollection, useMonsters } from "../lib/content";
 import { saveFlow } from "../lib/flow";

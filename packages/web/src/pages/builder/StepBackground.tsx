@@ -1,4 +1,4 @@
-import type { CharacterDetails } from "@dnd/engine";
+import type { CharacterDetails } from "@cs/engine";
 import { Button, Card, PickList, Prose, Source, TextArea } from "../../components/ui";
 import { rollDie } from "../../lib/dice";
 import type { StepProps } from "./types";

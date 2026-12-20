@@ -1,4 +1,4 @@
-import type { StatEntry } from "@dnd/schema";
+import type { StatEntry } from "@cs/schema";
 import type { DamagePart } from "./combat.ts";
 
 /**

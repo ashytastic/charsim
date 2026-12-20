@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { XP_FOR_LEVEL, derive, meetsMulticlass, multiclassText, normalizeCharacter, pruneChoices, type CharacterData } from "@dnd/engine";
-import type { Ability } from "@dnd/schema";
+import { XP_FOR_LEVEL, derive, meetsMulticlass, multiclassText, normalizeCharacter, pruneChoices, type CharacterData } from "@cs/engine";
+import type { Ability } from "@cs/schema";
 import { useAuth, useMyCampaigns, useProfile } from "../lib/auth";
 import { useCharacter } from "../lib/characters";
 import { useCampaignContent } from "../lib/content";

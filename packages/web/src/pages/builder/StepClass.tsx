@@ -1,5 +1,5 @@
 import { Badge, Button, Card, Disclosure, PickList, Prose, Source } from "../../components/ui";
-import { ABILITY_NAMES } from "@dnd/engine";
+import { ABILITY_NAMES } from "@cs/engine";
 import { rollDie } from "../../lib/dice";
 import type { StepProps } from "./types";
 

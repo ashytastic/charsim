@@ -4,7 +4,7 @@
  * it: progress state, moving between scenes, resolving them (flags, quests, chapters), and proposals for the DM —
  * scored, with per-kind weights nudged by what the DM takes or dismisses. The AI proposes; the DM decides.
  */
-import type { AdventureFlow, FlowExit, FlowLocation, FlowMap, FlowScene } from "@dnd/schema";
+import type { AdventureFlow, FlowExit, FlowLocation, FlowMap, FlowScene } from "@cs/schema";
 
 export type QuestState = "offered" | "accepted" | "done" | "declined";
 export type FlowProgress = {

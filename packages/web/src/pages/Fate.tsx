@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BEATS, FATE_TEMPLATES, fireRevival, INTERVENTIONS, letItStand, narrate, normalizeFate, normalizeSettings, spendFate, templateOf,
   defaultBudget, type FateData, type FateTrigger, type InterventionId, type Leniency, type TemplateKey,
-} from "@dnd/engine";
+} from "@cs/engine";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { supabase, must } from "../lib/supabase";
 import { cryptoRng } from "../lib/dice";

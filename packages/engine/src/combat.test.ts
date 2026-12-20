@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Monster } from "@dnd/schema";
+import type { Monster } from "@cs/schema";
 import {
   addCharacter, addLair, addMonsters, applyCombatEvent, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, foesStanding, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
 } from "./combat.ts";

@@ -1,6 +1,6 @@
 import type {
   Background, Class, ClassFeatureAddition, Feat, Item, MagicItem, NameList, OptionalFeature, Race, Spell, SpellDamage, SpellEffect, Subclass, Subrace,
-} from "@dnd/schema";
+} from "@cs/schema";
 import { bookAllowed, type CampaignSettings } from "./settings.ts";
 
 /** One row of the `content` table. */

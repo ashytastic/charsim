@@ -1,4 +1,4 @@
-import type { RollTable } from "@dnd/schema";
+import type { RollTable } from "@cs/schema";
 import type { CharacterData } from "./character.ts";
 import type { Content } from "./content.ts";
 import { rollDice, type Rng } from "./encounters.ts";

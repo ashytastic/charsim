@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BUILDER_COLLECTIONS, Content, normalizeSettings, type CampaignSettings, type ContentRow } from "@dnd/engine";
-import type { Adventure, Monster, RollTable } from "@dnd/schema";
+import { BUILDER_COLLECTIONS, Content, normalizeSettings, type CampaignSettings, type ContentRow } from "@cs/engine";
+import type { Adventure, Monster, RollTable } from "@cs/schema";
 import { supabase } from "./supabase";
 
 const PAGE = 1000;

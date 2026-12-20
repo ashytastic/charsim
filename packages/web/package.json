@@ -1,5 +1,5 @@
 {
-  "name": "@dnd/web",
+  "name": "@cs/web",
   "private": true,
   "license": "UNLICENSED",
   "version": "0.0.0",
@@ -11,8 +11,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@dnd/engine": "*",
-    "@dnd/schema": "*",
+    "@cs/engine": "*",
+    "@cs/schema": "*",
     "@supabase/supabase-js": "^2.120.1",
     "@tanstack/react-query": "^5.108.8",
     "onnxruntime-web": "^1.31.1",

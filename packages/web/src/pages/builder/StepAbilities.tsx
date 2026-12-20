@@ -1,5 +1,5 @@
-import { ABILITIES, ABILITY_NAMES, POINT_BUY_BUDGET, POINT_BUY_COST, STANDARD_ARRAY, signed, type AbilityMethod } from "@dnd/engine";
-import type { Ability } from "@dnd/schema";
+import { ABILITIES, ABILITY_NAMES, POINT_BUY_BUDGET, POINT_BUY_COST, STANDARD_ARRAY, signed, type AbilityMethod } from "@cs/engine";
+import type { Ability } from "@cs/schema";
 import { Button, Card, Select } from "../../components/ui";
 import { roll4d6 } from "../../lib/dice";
 import { ChoiceEditor } from "./ChoiceEditor";

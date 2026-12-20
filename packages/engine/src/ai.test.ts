@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Monster, StatEntry } from "@dnd/schema";
+import type { Monster, StatEntry } from "@cs/schema";
 import { areaOf, attackMode, hitChance, planTurn, saveChance, type Unit } from "./ai.ts";
 import { blankGrid, distanceFt } from "./grid.ts";
 

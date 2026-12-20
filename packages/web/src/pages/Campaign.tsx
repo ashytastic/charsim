@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { emptyCharacter, normalizeCharacter, normalizeSettings } from "@dnd/engine";
+import { emptyCharacter, normalizeCharacter, normalizeSettings } from "@cs/engine";
 import { supabase, must } from "../lib/supabase";
 import type { Json } from "../lib/database.types";
 import { useAuth, useMyCampaigns, useProfile } from "../lib/auth";

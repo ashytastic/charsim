@@ -1,4 +1,4 @@
-import type { CharacterDetails } from "@dnd/engine";
+import type { CharacterDetails } from "@cs/engine";
 import { Card, Field, Select, TextArea } from "../../components/ui";
 import type { StepProps } from "./types";
 

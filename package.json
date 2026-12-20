@@ -1,5 +1,5 @@
 {
-  "name": "dnd-app",
+  "name": "cs-app",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
@@ -9,7 +9,7 @@
   "scripts": {
     "test": "npm run test --workspaces --if-present",
     "typecheck": "tsc -p packages/schema && tsc -p packages/engine && tsc -b packages/web",
-    "dev": "npm run dev -w @dnd/web",
-    "build": "npm run build -w @dnd/web"
+    "dev": "npm run dev -w @cs/web",
+    "build": "npm run build -w @cs/web"
   }
 }

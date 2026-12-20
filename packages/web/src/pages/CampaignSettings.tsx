@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { normalizeSettings, type AbilityMethod, type CampaignSettings as Settings } from "@dnd/engine";
-import type { Book } from "@dnd/schema";
+import { normalizeSettings, type AbilityMethod, type CampaignSettings as Settings } from "@cs/engine";
+import type { Book } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { BOOK_NAMES, useAdventures, useAvailableBooks } from "../lib/content";
 import { supabase, must } from "../lib/supabase";

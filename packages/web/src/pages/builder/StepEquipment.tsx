@@ -1,4 +1,4 @@
-import { anyOfSlots, applyStartingEquipment, equipmentLines, refLabel } from "@dnd/engine";
+import { anyOfSlots, applyStartingEquipment, equipmentLines, refLabel } from "@cs/engine";
 import { Badge, Button, Card, Select } from "../../components/ui";
 import { rollExpr } from "../../lib/dice";
 import type { StepProps } from "./types";

@@ -4,8 +4,8 @@
  * to wear and attune it straight away.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { baseCandidates, newUid, titleCase, type CharacterData, type Content, type InventoryItem } from "@dnd/engine";
-import type { Item, MagicItem } from "@dnd/schema";
+import { baseCandidates, newUid, titleCase, type CharacterData, type Content, type InventoryItem } from "@cs/engine";
+import type { Item, MagicItem } from "@cs/schema";
 import { Badge, Button, Prose, Select } from "./ui";
 
 /** One choosable version: a magic item, or one tier of it. */

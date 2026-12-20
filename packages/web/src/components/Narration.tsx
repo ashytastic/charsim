@@ -4,7 +4,7 @@
  * Settings live on this device (localStorage); the cast and pronunciations are per adventure.
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { speechLines, type SpeechLine } from "@dnd/engine";
+import { speechLines, type SpeechLine } from "@cs/engine";
 import { narrator, parseKokoro, type Utterance, type VoiceRef } from "../lib/narration/narrator";
 import { KOKORO_MODELS, KOKORO_VOICES, kokoroVoiceLabel } from "../lib/narration/kokoro-voices";
 import { chooseModel, cpuOnly, downloadModel, dropPrepared, getSpeed, hasWebGpu, kokoroSupported, prepare, removeModel, setCpuOnly, storedModels, subscribeSpeed, warmUp } from "../lib/narration/kokoro";

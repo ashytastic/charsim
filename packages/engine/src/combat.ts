@@ -1,4 +1,4 @@
-import type { Ability, Monster } from "@dnd/schema";
+import type { Ability, Monster } from "@cs/schema";
 import { rollDice, type Group, type Rng } from "./encounters.ts";
 
 /**

@@ -5,8 +5,8 @@
  */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { mapSheets, nearOnMap, type FlowProgress } from "@dnd/engine";
-import type { AdventureFlow, FlowLocation } from "@dnd/schema";
+import { mapSheets, nearOnMap, type FlowProgress } from "@cs/engine";
+import type { AdventureFlow, FlowLocation } from "@cs/schema";
 import { supabase, must } from "../lib/supabase";
 import { Card } from "./ui";
 

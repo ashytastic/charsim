@@ -1,4 +1,4 @@
-import type { Ability, Background } from "@dnd/schema";
+import type { Ability, Background } from "@cs/schema";
 import { emptyCharacter, type CharacterData } from "./character.ts";
 import type { Content } from "./content.ts";
 import { ABILITIES, derive, type ChoiceSlot, type Derived } from "./derive.ts";
@@ -7,7 +7,7 @@ import { STANDARD_ARRAY } from "./rules.ts";
 import type { AbilityMethod } from "./settings.ts";
 import { rollDice, type Rng } from "./encounters.ts";
 import { spellOptions } from "./spells.ts";
-import type { RollTable } from "@dnd/schema";
+import type { RollTable } from "@cs/schema";
 import { rollName } from "./names.ts";
 import { lifeGold, lifeStoryText, rollLifeStory, type LifeStory } from "./life.ts";
 

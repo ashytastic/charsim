@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ABILITIES, ABILITY_NAMES, type ChoiceSlot, type Content } from "@dnd/engine";
+import { ABILITIES, ABILITY_NAMES, type ChoiceSlot, type Content } from "@cs/engine";
 import { Badge, PickList, Prose, Select, Source } from "../../components/ui";
 import { SpellCard } from "../../components/SpellCard";
 
