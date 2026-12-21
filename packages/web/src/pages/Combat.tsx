@@ -175,6 +175,32 @@ export default function Combat() {
   const [adding, setAdding] = useState({ monster: "", count: 1, pc: "" });
   const [note, setNote] = useState<string | null>(null);
   const [rolls, setRolls] = useState<Roll[]>([]);
+  // solo (no DM): monsters' rolls go straight to their targets, and their turns pass by themselves
+  const solo = normalizeSettings(campaign.data?.settings).solo;
+  const autoResolve = useRef<((r: Roll) => void) | null>(null);
+  const handled = useRef(new Set<number>());
+  useEffect(() => {
+    if (!solo || !autoResolve.current) return;
+    for (const r of rolls) if (!handled.current.has(r.key)) { handled.current.add(r.key); autoResolve.current(r); }
+  }, [rolls, solo]);
+  /** Solo: characters with no initiative yet roll it as combat starts (d20 + Dexterity modifier, PHB p. 189). */
+  const rollPcInitiative = (s: CombatState): CombatState => {
+    const lines: string[] = [];
+    const combatants = s.combatants.map((c) => {
+      if (c.kind !== "pc" || c.init !== undefined) return c;
+      const d20 = 1 + Math.floor(cryptoRng() * 20);
+      lines.push(`${c.name} rolls initiative: ${d20}${c.dex ? ` ${c.dex > 0 ? "+" : "−"} ${Math.abs(c.dex)}` : ""} = ${d20 + c.dex}`);
+      return { ...c, init: d20 + c.dex };
+    });
+    return { ...s, combatants, log: [...(s.log ?? []), ...lines].slice(-50) };
+  };
+  const advanceFrom = (uid: string) => setTimeout(() => set((s) => (s.active === uid ? nextTurn(s, cryptoRng) : s)), 1500);
+  // solo: a monster that's down or out passes its turn
+  useEffect(() => {
+    if (!solo || !state?.active || !state.round) return;
+    const c = state.combatants.find((x) => x.uid === state.active);
+    if (c?.kind === "monster" && (c.out || (c.hp !== undefined && c.hp <= 0))) { const t = advanceFrom(c.uid); return () => clearTimeout(t); }
+  }, [solo, state?.active, state?.round]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (campaign.isLoading || profile.isLoading || mine.isLoading || encounter.isLoading || monsters.isLoading || characters.isLoading || !content) return <Spinner />;
   if (!campaign.data || !encounter.data) return <ErrorText error={campaign.error ?? encounter.error ?? "Encounter not found"} />;
@@ -299,11 +325,24 @@ export default function Combat() {
         await saveFlow(qc, id, flow, (p) => endFight(flow, p, story, encounter.data!.name, won).progress);
       }
       await qc.invalidateQueries({ queryKey: ["encounters", id] });
-      if (story) { void navigate(`/campaign/${id}/cockpit`); return; }
+      if (story) { void navigate(`/campaign/${id}/${solo ? "play" : "cockpit"}`); return; }
       setState(null);
       void qc.invalidateQueries({ queryKey: ["encounter", eid] });
     } catch (e) { setNote(`Couldn't end the fight: ${e instanceof Error ? e.message : String(e)}`); }
     setEnding(false);
+  };
+  // solo: a monster's roll resolves on its picked targets; an attack's saving-throw rider follows when the attack hits
+  autoResolve.current = (r: Roll) => {
+    const from = state.combatants.find((c) => c.uid === r.fromUid);
+    if (from?.kind !== "monster") return;
+    const targets = r.targets?.length ? r.targets : r.target ? [r.target] : [];
+    if (!targets.length) return;
+    resolve(r, targets);
+    if (r.rider && r.attack && !r.attack.miss) {
+      const t = state.combatants.find((c) => c.uid === targets[0]);
+      const ac = t?.kind === "pc" && t.character ? party.get(t.character)?.d.ac.value : t?.ac;
+      if (r.attack.crit || ac === undefined || r.attack.total >= ac) rollRider(r, targets[0]);
+    }
   };
   const patchMap = (p: MapPatch) => {
     if (!battleMap) return;
@@ -327,7 +366,7 @@ export default function Combat() {
           {active && <span className="text-sm text-muted">· {active.name}'s turn</span>}
           <span className="ml-auto flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => set(previousTurn)} disabled={!state.round}>Previous</Button>
-            <Button onClick={() => set((s) => nextTurn(s, cryptoRng))}>{state.round ? "Next turn" : "Start combat"}</Button>
+            <Button onClick={() => set((s) => nextTurn(!s.round && solo ? rollPcInitiative(s) : s, cryptoRng))}>{state.round ? "Next turn" : "Start combat"}</Button>
             <Button variant="ghost" title="Roll every monster's initiative again" onClick={() => set((s) => ({ ...s, combatants: s.combatants.map((c) => (c.kind === "monster" ? { ...c, init: 1 + Math.floor(cryptoRng() * 20) + c.dex } : c)) }))}>Reroll monsters</Button>
             <Button variant="ghost" onClick={() => { if (confirm("End this combat? The order, hit points and notes are cleared.")) void endCombat(); }}>End combat</Button>
           </span>
@@ -340,13 +379,18 @@ export default function Combat() {
         )}
       </Card>
 
-      <FightEnd campaignId={id} story={story} state={state} busy={ending} end={(won) => void endCombat(story ? won : undefined)} />
+      <FightEnd campaignId={id} story={story} state={state} busy={ending} solo={solo} end={(won) => void endCombat(story ? won : undefined)} />
       <FateAlerts campaignId={id} fate={fate} triggers={fateFound} forget={fateForget} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
       {state.round > 0 && active?.kind === "monster" && active.monster && byId.has(active.monster) && (active.hp === undefined || active.hp > 0) && (
         <AiTurn key={`${active.uid}:${state.round}`} campaignId={id} qc={qc} map={battleMap} state={state} active={active} monster={byId.get(active.monster)!} byId={byId} party={party}
           diagonals={normalizeSettings(campaign.data.settings).diagonals} leniency={normalizeSettings(campaign.data.settings).leniency} tactics={tacticsFor(normalizeSettings(campaign.data.settings).tactics, normalizeSettings(campaign.data.settings).tacticsBy?.[active.monster])}
-          spells={spellsOf(active)} cast={cast}
+          spells={spellsOf(active)} cast={cast} auto={solo} onDone={() => advanceFrom(active.uid)}
           roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
+      )}
+      {solo && state.round > 0 && active?.kind === "pc" && (
+        <p className="rounded-md border border-accent/40 bg-accent/5 p-2 text-sm" role="status">
+          {active.name}'s turn: move your token on the map and act from your <Link className="text-accent hover:underline" to={`/character/${active.character}/play`}>sheet</Link> (attacks and spells on monsters land here), then press Next turn. Keep the sheet open: the monsters' hits land there.
+        </p>
       )}
       {state.round > 0 && active && (
         <TurnPanel key={active.uid} c={active} m={active.monster ? byId.get(active.monster) : undefined} others={live} monsterOf={(c) => (c.monster ? byId.get(c.monster) : undefined)}

@@ -21,6 +21,12 @@ export type CampaignSettings = {
   startingLevel: number;
   startingEquipment: "packages" | "gold" | "either";
   hpMethod: HpMethod;
+  /**
+   * Play without a DM: the Play page tells the story and offers the choices, and monsters take their turns by
+   * themselves in combat (the monster AI's plan, done at once). Needs an adventure. The player running it is the
+   * campaign's DM member, with a character of their own.
+   */
+  solo: boolean;
   /** The published adventure being played (an adventures id, e.g. "lost-mine-of-phandelver"): its encounters and maps. */
   adventure?: string;
   /** Battle grid diagonals (DMG p. 252): "5" every diagonal 5 ft (PHB p. 192), "5-10" alternating 5 and 10 ft. */
@@ -48,6 +54,7 @@ export const DEFAULT_SETTINGS: CampaignSettings = {
   hpMethod: "either",
   diagonals: "5",
   leniency: "gentle",
+  solo: false,
 };
 
 export function normalizeSettings(raw: unknown): CampaignSettings {
@@ -58,6 +65,7 @@ export function normalizeSettings(raw: unknown): CampaignSettings {
   if (!Array.isArray(merged.books)) merged.books = [];
   if (merged.diagonals !== "5-10") merged.diagonals = "5";
   if (!["off", "gentle", "kind"].includes(merged.leniency)) merged.leniency = "gentle";
+  merged.solo = merged.solo === true;
   const clean = (raw: unknown): Tactics => {
     const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     return Object.fromEntries(TACTIC_FEATURES.flatMap((f) => (typeof t[f] === "number" && Number.isFinite(t[f]) ? [[f, Math.max(-6, Math.min(6, t[f] as number))]] : [])));

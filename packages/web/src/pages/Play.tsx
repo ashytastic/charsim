@@ -1,0 +1,200 @@
+/**
+ * Solo mode's story screen (campaign setting "Play without a DM"): the cockpit seen from the players' side. The scene's
+ * read-aloud text with narration, the fights in it, and "What do you do?": the flow's proposals as choices. Taking one
+ * moves the story on like the DM taking it in the cockpit; a fight opens the combat tracker, where monsters act by
+ * themselves. The book's DM notes stay folded away (they can spoil).
+ */
+import { useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { areaGroups, goTo, isAreaKey, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, proposals, sceneForArea, sceneOf, type Proposal } from "@cs/engine";
+import type { AdventureFlow } from "@cs/schema";
+import { useMyCampaigns, useProfile } from "../lib/auth";
+import { useFlow } from "../lib/flow";
+import { useAdventures, useCollection } from "../lib/content";
+import { supabase, must } from "../lib/supabase";
+import { Badge, Button, Card, ErrorText, Spinner } from "../components/ui";
+import { useFate } from "./Fate";
+import { outcomeOf, storyOf } from "../lib/story";
+import { createAreaFight, takeProposal, type AdventureArea } from "../lib/storyActions";
+import { ReadAloud } from "./Cockpit";
+
+/** A proposal as something the party does. */
+export function choiceText(x: Proposal): string {
+  switch (x.kind) {
+    case "scene": return `Go to ${x.title.replace(/^Area (\S+): /, "$1. ")}`;
+    case "resolve": return `${x.title}: move on`;
+    case "quest": return `Take on the quest: ${x.title.replace(/^Quest: /, "")}`;
+    default: return x.title;
+  }
+}
+
+export default function Play() {
+  const { id = "" } = useParams();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const profile = useProfile();
+  const mine = useMyCampaigns();
+  const campaign = useQuery({ queryKey: ["campaign", id], queryFn: async () => must(await supabase.from("campaigns").select("*").eq("id", id).single()) });
+  const characters = useQuery({
+    queryKey: ["characters", id],
+    queryFn: async () => must(await supabase.from("characters").select("id, owner_id, name, archived_at, updated_at, data").eq("campaign_id", id).order("name")),
+  });
+  const fights = useQuery({
+    queryKey: ["encounters", id, "story"],
+    queryFn: async () => must(await supabase.from("encounters").select("id, name, data, created_at").eq("campaign_id", id).order("created_at")),
+  });
+  const settings = normalizeSettings(campaign.data?.settings);
+  const flows = useCollection<AdventureFlow>("flows", !!settings.adventure);
+  const adventures = useAdventures(!!settings.adventure);
+  const flow = flows.data?.find((f) => f.id === settings.adventure);
+  const prog = useFlow(id, flow);
+  const fate = useFate(id, settings.leniency);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [more, setMore] = useState(false);
+
+  const party = useMemo(() => (characters.data ?? []).filter((c) => !c.archived_at && normalizeCharacter(c.data).complete), [characters.data]);
+  const partyLevel = party.length ? Math.min(...party.map((c) => normalizeCharacter(c.data).levels.length)) : 1;
+
+  if (campaign.isLoading || profile.isLoading || mine.isLoading || characters.isLoading) return <Spinner />;
+  if (!campaign.data) return <ErrorText error={campaign.error ?? "Campaign not found"} />;
+  const canRun = !!profile.data?.is_admin || mine.data?.find((m) => m.campaign.id === id)?.role === "dm";
+  const header = (
+    <div className="flex flex-wrap items-center gap-2">
+      <h1 className="text-2xl font-semibold">Play</h1>
+      <Link to={`/campaign/${id}`} className="text-sm text-accent hover:underline">{campaign.data.name}</Link>
+    </div>
+  );
+  if (!canRun) return <div className="space-y-4">{header}<Card><p className="text-sm">The person who runs this campaign plays it from here.</p></Card></div>;
+  if (!settings.adventure || !settings.solo) return <div className="space-y-4">{header}<Card><p className="text-sm">Turn on “Play without a DM” and pick an adventure in <Link className="text-accent hover:underline" to={`/campaign/${id}/settings`}>Campaign settings</Link> to play here.</p></Card></div>;
+  if (flows.isLoading || adventures.isLoading || prog.isLoading || fate.isLoading) return <Spinner />;
+  if (!flow) return <div className="space-y-4">{header}<Card><p className="text-sm">This adventure's story isn't ready for solo play yet.</p></Card></div>;
+  if (!prog.data) return <ErrorText error={prog.error ?? "Couldn't load the campaign's progress"} />;
+
+  const p = prog.data;
+  const ch = flow.chapters.find((c) => c.id === p.chapter)!;
+  const loc = locationOf(flow, p.location);
+  const sc = sceneOf(loc, p.scene);
+  const adventure = adventures.data?.find((a) => a.id === flow.id);
+  const advLoc = adventure?.locations.find((l) => l.id === loc?.id);
+  const areas = advLoc && loc ? advLoc.areas.filter((a) => sceneForArea(loc, a)?.key === sc?.key && a.groups.length > 0) : [];
+  const list = proposals(flow, p, { partyLevel, advancement: settings.advancement, revivals: fate.data?.queue.length ?? 0 });
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setError(null);
+    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    setBusy(false);
+  };
+  const take = (x: Proposal) => run(async () => {
+    setNote(null);
+    await prog.save((cur) => { const r = takeProposal(flow, cur, x, true); if (r.note) setNote(r.note); return r.progress; });
+  });
+  const fightsFor = (a: AdventureArea) => (fights.data ?? []).filter((e) => { const st = storyOf(e.data); return st && st.location === loc?.id && st.area === a.name; });
+  const fight = (a: AdventureArea) => run(async () => {
+    const res = await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: party.map((c) => c.id) });
+    void navigate(`/campaign/${id}/combat/${res.id}`);
+  });
+  const others = loc ? loc.scenes.filter((s) => s.key !== sc?.key) : [];
+  const linked = new Set([...(sc?.links ?? []), ...(loc && sc && sc.links.length < 2 ? nearOnMap(loc, sc.key, 2) : [])]);
+  const near = others.filter((s) => linked.has(s.key));
+  const quests = flow.quests.filter((q) => p.quests[q.id] === "accepted" || p.quests[q.id] === "done");
+  const texts = loc ? [...(loc.intro.length > 0 && (!sc || sc.key === loc.start || loc.scenes.length <= 1) ? loc.intro : []), ...(sc?.readAloud ?? [])] : [];
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      {header}
+      {error && <ErrorText error={error} />}
+      {note && <p className="rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-sm" role="status">{note}</p>}
+      {party.length === 0 && <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm">You have no finished character in this campaign yet: <Link className="text-accent hover:underline" to={`/campaign/${id}`}>make one</Link> first.</p>}
+
+      <Card title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${isAreaKey(sc.key) ? `${sc.key}. ` : ""}${sc.name}` : ""}` : ch.name}
+        actions={<span className="text-xs text-subtle">{ch.name}</span>}>
+        {!loc ? <p className="text-sm text-muted">{ch.goal}</p> : (
+          <div className="space-y-3">
+            {texts.length ? <ReadAloud key={`${loc.id}/${sc?.key ?? ""}`} adventure={flow.id} texts={texts} /> : <p className="text-sm text-muted">Nothing is read out here: look around, or move on.</p>}
+            {sc?.note && (
+              <details className="text-sm">
+                <summary className="cursor-pointer text-xs text-subtle">The book's notes for the DM (may spoil)</summary>
+                <p className="mt-1 text-muted">{sc.note}</p>
+              </details>
+            )}
+          </div>
+        )}
+      </Card>
+
+      {areas.length > 0 && (
+        <Card title="Danger">
+          <ul className="space-y-2" aria-label="Fights here">
+            {areas.map((a, i) => {
+              const past = fightsFor(a);
+              const running = past.find((e) => !outcomeOf(e.data));
+              const last = [...past].reverse().map((e) => outcomeOf(e.data)).find(Boolean);
+              const n = areaGroups(a.groups).reduce((t, g) => t + g.count, 0);
+              return (
+                <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1"><b>{a.name}</b> <span className="text-xs text-muted">{n} {n === 1 ? "foe" : "foes"}</span></span>
+                  {last && <Badge tone={last.won ? "green" : "stone"}>{last.won ? "Won" : "Ended"}</Badge>}
+                  {running
+                    ? <Button className="px-2 py-0.5 text-xs" aria-label={`Resume the fight: ${a.name}`} onClick={() => void navigate(`/campaign/${id}/combat/${running.id}`)}>Resume the fight</Button>
+                    : !last?.won && <Button className="px-2 py-0.5 text-xs" disabled={busy || !party.length} aria-label={`Fight: ${a.name}`} onClick={() => void fight(a)}>Fight</Button>}
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+
+      <Card title="What do you do?">
+        {list.length === 0 ? <p className="text-sm text-muted">Nothing stands out: look around below.</p> : (
+          <ol className="space-y-1.5" aria-label="Choices">
+            {list.slice(0, 6).map((x) => (
+              <li key={x.id}>
+                <Button variant="secondary" className="w-full justify-start text-left" disabled={busy} aria-label={choiceText(x)} onClick={() => void take(x)}>{choiceText(x)}</Button>
+                {x.kind === "quest" && <p className="mt-0.5 px-1 text-xs text-muted">{x.why}</p>}
+              </li>
+            ))}
+          </ol>
+        )}
+        {loc && others.length > 0 && (
+          <div className="mt-3">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-semibold uppercase text-subtle">{more ? "Everywhere here" : "Nearby"}</p>
+              <Button variant="ghost" className="px-1.5 py-0 text-xs" onClick={() => setMore(!more)}>{more ? "Only nearby" : "Everywhere here"}</Button>
+            </div>
+            <ul className="mt-1 flex flex-wrap gap-1.5" aria-label="Places here">
+              {(more ? others : near).map((s) => {
+                const done = p.resolved.includes(`${loc.id}/${s.key}`), been = (p.visited[loc.id] ?? []).includes(s.key);
+                return (
+                  <li key={s.key}>
+                    <Button variant="ghost" className={`px-2 py-0.5 text-xs ${been ? "opacity-70" : ""}`} disabled={busy} onClick={() => void run(() => prog.save((cur) => goTo(flow, cur, loc.id, s.key)))}>
+                      {isAreaKey(s.key) ? `${s.key}. ` : ""}{s.name}{done ? " ✓" : ""}
+                    </Button>
+                  </li>
+                );
+              })}
+              {!more && near.length === 0 && <li className="text-xs text-muted">No marked way on: see everywhere here.</li>}
+            </ul>
+          </div>
+        )}
+      </Card>
+
+      {quests.length > 0 && (
+        <Card title="Quests">
+          <ul className="space-y-1 text-sm" aria-label="Your quests">
+            {quests.map((q) => <li key={q.id}><b>{q.name}</b>{p.quests[q.id] === "done" ? <Badge tone="green"> done</Badge> : null} <span className="text-xs text-muted">{q.summary}</span></li>)}
+          </ul>
+        </Card>
+      )}
+
+      <Card title="Journal">
+        {p.log.length === 0 ? <p className="text-sm text-muted">Your story starts here.</p> : (
+          <ol className="space-y-0.5 text-xs text-muted" aria-label="Journal">
+            {[...p.log].reverse().slice(0, 12).map((l, i) => <li key={i}>{l.text}</li>)}
+          </ol>
+        )}
+      </Card>
+    </div>
+  );
+}

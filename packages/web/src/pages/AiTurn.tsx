@@ -4,7 +4,7 @@
  * whom to attack with what, or a breath weapon, a Dash, fleeing. The DM reads why, then "Do it" moves the token on the
  * map and rolls the attacks at their targets (they land in Monster rolls, ready to send), or ignores it.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { DISMISS_REASONS, fightsAtRange, LEARN_RATE, learnFromDismiss, learnTactics, monsterSaves, type DismissReason, normalizeSettings, pcFightsAtRange, planTurn, type Combatant, type CombatState, type Derived, type Diagonals, type Leniency, type Tactics, type TurnChoice, type TurnPlan, type Unit } from "@cs/engine";
 import type { Ability, Monster, StatEntry } from "@cs/schema";
@@ -89,10 +89,12 @@ export async function teachTactics(qc: QueryClient, campaignId: string, monsterI
   await qc.invalidateQueries({ queryKey: ["campaign", campaignId] });
 }
 
-export function AiTurn({ campaignId, qc, map, state, active, monster, byId, party, diagonals, leniency, tactics, spells, cast, roll, log }: {
+export function AiTurn({ campaignId, qc, map, state, active, monster, byId, party, diagonals, leniency, tactics, spells, cast, roll, log, auto, onDone }: {
   campaignId: string; qc: QueryClient; map: MapRow | undefined; state: CombatState; active: Combatant; monster: Monster;
   byId: Map<string, Monster>; party: Map<string, Pc>; diagonals: Diagonals; leniency: Leniency; tactics?: Tactics;
   spells?: MonsterSpells; cast: CastFn;
+  /** Solo mode: do the plan at once, then onDone (the tracker moves on to the next turn). */
+  auto?: boolean; onDone?: () => void;
   roll: (c: Combatant, e: StatEntry, mode: RollMode, cost: number | undefined, opts: RollOpts) => void;
   log: (line: string) => void;
 }) {
@@ -115,6 +117,14 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
   };
   // plan once when the turn starts (the panel is keyed by the active creature)
   useEffect(think, [!!map, !!token]); // eslint-disable-line react-hooks/exhaustive-deps
+  // solo: act on the plan once it's there (doIt is set below, after the early returns)
+  const doItRef = useRef<((p: TurnChoice) => Promise<void>) | null>(null);
+  const acted = useRef(false);
+  useEffect(() => {
+    if (!auto || !plan || acted.current || !doItRef.current) return;
+    acted.current = true;
+    void doItRef.current(plan).then(() => onDone?.());
+  }, [auto, plan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!map) return <Card title="Monster AI"><p className="text-sm text-muted">Put this fight on a battle map to get suggestions: on the Maps page, add a battle map and “Add all” from this combat.</p></Card>;
   if (!token) return <Card title="Monster AI"><p className="text-sm text-muted">{active.name} isn't on the battle map “{map.name}”. Add it from the Maps page to get a suggestion.</p></Card>;
@@ -161,6 +171,7 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
   };
   const planned = new Set(spells?.casts.map((x) => x.spell));
   const unplanned = spells ? spells.casting.spells.filter((s) => !s.spell || !planned.has(s.spell)).map((s) => s.name) : [];
+  doItRef.current = doIt;
   const spellcaster = monster.traits.some((t) => /spellcasting/i.test(t.name));
 
   return (
@@ -191,7 +202,7 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
             </details>
           )}
           {status === "done" && taken ? (
-            <p className="text-sky-700 dark:text-sky-300" role="status">Done{taken !== plan ? ` (your pick: ${taken.summary})` : ""}{taken.move ? ": the token moved on the map" : ""}{taken.attacks.length || taken.area ? ", and the rolls are in Monster rolls with their targets picked; send them from there" : ""}.{learned ? " The monster AI learned from your pick (see Campaign settings)." : ""}</p>
+            <p className="text-sky-700 dark:text-sky-300" role="status">{auto ? `${active.name} acted: its rolls go straight to their targets.` : null}{auto ? null : <>Done{taken !== plan ? ` (your pick: ${taken.summary})` : ""}{taken.move ? ": the token moved on the map" : ""}{taken.attacks.length || taken.area ? ", and the rolls are in Monster rolls with their targets picked; send them from there" : ""}.{learned ? " The monster AI learned from your pick (see Campaign settings)." : ""}</>}</p>
           ) : (
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => void doIt(plan)}>Do it</Button>

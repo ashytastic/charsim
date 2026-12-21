@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  areaGroups, goTo, isAreaKey, learn, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, proposals, resolveScene, sceneForArea, sceneOf,
+  areaGroups, goTo, isAreaKey, learn, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, proposals, sceneForArea, sceneOf,
   setFlags, setQuest, startChapter, unsetFlag, type FlowProgress, type Proposal, type QuestState,
 } from "@cs/engine";
 import type { AdventureFlow } from "@cs/schema";
@@ -16,15 +16,15 @@ import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useFlow } from "../lib/flow";
 import { useAdventures, useCollection, useMonsters } from "../lib/content";
 import { supabase, must } from "../lib/supabase";
-import type { Json } from "../lib/database.types";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { useFate } from "./Fate";
 import { outcomeOf, storyOf } from "../lib/story";
 import { FlowMapCard } from "../components/FlowMap";
+import { createAreaFight, takeProposal } from "../lib/storyActions";
 import { NarratedText, NarrationControls, NarrationError, NarrationPanel, useNarration } from "../components/Narration";
 
 /** The scene's read-aloud boxes, with narration (offline voices by default; see components/Narration). */
-function ReadAloud({ texts, adventure }: { texts: string[]; adventure: string }) {
+export function ReadAloud({ texts, adventure }: { texts: string[]; adventure: string }) {
   const { lines, play } = useNarration(texts, adventure);
   if (!texts.length) return null;
   return (
@@ -103,15 +103,9 @@ export default function Cockpit() {
   const take = (x: Proposal) => run(async () => {
     setNote(null);
     await prog.save((cur) => {
-      let n = learn(cur, x, true);
-      const a = x.act;
-      if (a.do === "scene" || a.do === "travel") n = goTo(flow, n, a.location, a.scene);
-      else if (a.do === "resolve") { const r = resolveScene(flow, n, a.location, a.scene); n = r.progress; if (r.chapterDone) setNote(`${ch.name} is done.`); }
-      else if (a.do === "quest") n = setQuest(flow, n, a.quest, "accepted");
-      else if (a.do === "chapter") n = startChapter(flow, n, a.chapter);
-      else if (a.do === "level") { n = { ...n, log: [...n.log, { at: new Date().toISOString(), text: `Level ${a.level}: the party levels up` }] }; setNote(`Tell the players they can level up to ${a.level} on their sheets.`); }
-      else if (a.do === "beat") setNote("Open the Fate page and bring the fallen character back at this beat.");
-      return n;
+      const r = takeProposal(flow, cur, x);
+      if (r.note) setNote(r.note);
+      return r.progress;
     });
   });
   const dismiss = (x: Proposal) => change((cur) => learn(cur, x, false));
@@ -119,17 +113,10 @@ export default function Cockpit() {
   /** The fights started from this area of this scene, oldest first. */
   const fightsFor = (a: Area) => (fights.data ?? []).filter((e) => { const st = storyOf(e.data); return st && st.location === loc?.id && st.area === a.name; });
   const runArea = (a: Area, start: boolean) => run(async () => {
-    const name = `${advLoc!.name}: ${a.key ? `${a.key}. ` : ""}${a.name}`;
-    const scene = (loc && sceneForArea(loc, a)?.key) ?? sc?.key ?? "";
-    const data = { party: party.length ? (characters.data ?? []).filter((c) => !c.archived_at && normalizeCharacter(c.data).complete).map((c) => c.id) : [],
-      choice: "moderate", death: false, wornDown: false, environment: "", groups: areaGroups(a.groups), rewards: { coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, items: [], xp: 0 },
-      notes: `${adventure!.name}, p. ${a.page}.${a.note ? ` ${a.note}` : ""}`,
-      story: { location: loc!.id, scene, area: a.name, label: sc && sc.key === scene ? `${loc!.name} · ${sc.name}` : name } };
-    const res = await supabase.from("encounters").insert({ campaign_id: id, name, data: data as unknown as NonNullable<Json> }).select("id").single();
-    if (res.error) throw new Error(res.error.message);
-    await qc.invalidateQueries({ queryKey: ["encounters", id] });
-    if (start) void navigate(`/campaign/${id}/combat/${res.data.id}`);
-    else setNote(`"${name}" saved to Encounters.`);
+    const partyIds = (characters.data ?? []).filter((c) => !c.archived_at && normalizeCharacter(c.data).complete).map((c) => c.id);
+    const res = await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: partyIds });
+    if (start) void navigate(`/campaign/${id}/combat/${res.id}`);
+    else setNote(`"${res.name}" saved to Encounters.`);
   });
 
   const scenesHere = loc ? loc.scenes.filter((s) => s.key !== sc?.key) : [];

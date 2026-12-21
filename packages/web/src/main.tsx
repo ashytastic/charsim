@@ -16,6 +16,7 @@ import Homebrew from "./pages/Homebrew";
 import Encounters from "./pages/Encounters";
 import Fate from "./pages/Fate";
 import Cockpit from "./pages/Cockpit";
+import Play from "./pages/Play";
 import RandomCharacter from "./pages/RandomCharacter";
 import Combat from "./pages/Combat";
 import Maps from "./pages/Maps";
@@ -42,6 +43,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="campaign/:id/encounters" element={<Encounters />} />
               <Route path="campaign/:id/fate" element={<Fate />} />
               <Route path="campaign/:id/cockpit" element={<Cockpit />} />
+              <Route path="campaign/:id/play" element={<Play />} />
               <Route path="campaign/:id/random" element={<RandomCharacter />} />
               <Route path="campaign/:id/combat/:eid" element={<Combat />} />
               <Route path="campaign/:id/maps" element={<Maps />} />

@@ -15,18 +15,18 @@ import { supabase, must } from "../lib/supabase";
 import { Button, Card, Select } from "../components/ui";
 
 /** The story card: where this fight belongs, and ending it (won resolves the scene in the cockpit). */
-export function FightEnd({ campaignId, story, state, busy, end }: {
-  campaignId: string; story?: StoryData; state: CombatState; busy: boolean; end: (won: boolean) => void;
+export function FightEnd({ campaignId, story, state, busy, end, solo }: {
+  campaignId: string; story?: StoryData; state: CombatState; busy: boolean; end: (won: boolean) => void; solo?: boolean;
 }) {
   const left = foesStanding(state).length;
   const over = state.round > 0 && left === 0 && state.combatants.some((c) => c.kind === "monster");
   if (!story && !over) return null;
   return (
     <Card title={story ? `From the story: ${story.label}` : "Every foe is down"}
-      actions={story ? <Link to={`/campaign/${campaignId}/cockpit`} className="text-xs text-accent hover:underline">Cockpit (the fight carries on)</Link> : null}>
+      actions={story ? <Link to={`/campaign/${campaignId}/${solo ? "play" : "cockpit"}`} className="text-xs text-accent hover:underline">{solo ? "Story" : "Cockpit"} (the fight carries on)</Link> : null}>
       <p className="text-sm" role="status">
         {over ? "Every foe is down or out of the fight." : state.round > 0 ? `${left} ${left === 1 ? "foe is" : "foes are"} still standing.` : "The fight hasn't started yet."}
-        {story ? " Ending it here takes you back to the cockpit." : ""}
+        {story ? ` Ending it here takes you back to the ${solo ? "story" : "cockpit"}.` : ""}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {story ? (

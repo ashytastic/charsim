@@ -65,4 +65,5 @@ storage); GitHub Pages with a 404.html redirect for deep links; a scheduled keep
 7. Encounters, treasure and the combat tracker
 8. Random characters with life stories
 9. Assistant game master: battle grid, movement rules, monster turns, fate, story flow, map links, narration
-10. Next: story flows for more adventures, learning from the game master's choices, then a players-only (solo) mode
+10. Story flows for more adventures; smarter monsters (formations, spells, learning from the game master's choices)
+11. Players-only (solo) mode, first pass: the app tells the story and runs the monsters; being tested

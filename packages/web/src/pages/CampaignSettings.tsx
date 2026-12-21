@@ -78,6 +78,13 @@ export default function CampaignSettings() {
           {(adventures.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}{a.levels ? ` (${a.levels.replace(/^Characters /, "")})` : ""}</option>)}
         </Select>
         <p className="mt-1 text-xs text-muted">Its keyed encounters and random tables appear in the encounter generator, and its maps on the Maps page.</p>
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={cur.solo} disabled={!cur.adventure} onChange={(ev) => set({ solo: ev.target.checked })} />
+          <span>
+            <span className="font-medium">Play without a DM</span>
+            <span className="block text-xs text-muted">The Play page tells the adventure's story and offers what you can do next; in combat, monsters take their turns by themselves. Make your own character in this campaign and keep its sheet open during fights: hits land there.{!cur.adventure ? " Pick an adventure first." : ""}</span>
+          </span>
+        </label>
       </Card>
 
       <Card title="Battle grid and monster AI">
