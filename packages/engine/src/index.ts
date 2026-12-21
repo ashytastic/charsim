@@ -12,6 +12,7 @@ export * from "./generator.ts";
 export * from "./life.ts";
 export * from "./names.ts";
 export * from "./combat.ts";
+export * from "./hp.ts";
 export * from "./monster-turn.ts";
 export * from "./monster-spells.ts";
 export * from "./grid.ts";

@@ -14,7 +14,8 @@ import {
 import type { AdventureFlow } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useFlow } from "../lib/flow";
-import { useAdventures, useCollection, useMonsters } from "../lib/content";
+import { useAdventures, useCampaignContent, useCollection, useMonsters } from "../lib/content";
+import { useHpFallback } from "../lib/hpFallback";
 import { supabase, must } from "../lib/supabase";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { useFate } from "./Fate";
@@ -60,6 +61,11 @@ export default function Cockpit() {
   const flow = flows.data?.find((f) => f.id === settings.adventure);
   const prog = useFlow(id, flow);
   const fate = useFate(id, settings.leniency);
+  // hits and heals (fate) land on characters even with their sheets closed
+  const { content } = useCampaignContent(campaign.data);
+  const byId = useMemo(() => new Map((monsters.data ?? []).map((m) => [m.id, m])), [monsters.data]);
+  const [landed, setLanded] = useState<string | null>(null);
+  useHpFallback(id, { enabled: !!settings.adventure, content, monsters: byId, onApplied: (a) => setLanded(`${a.name}: ${a.what}. ${a.lines.map((l) => l.label + (l.detail ? ` (${l.detail})` : "")).join("; ")}`), onError: setLanded });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -130,6 +136,7 @@ export default function Cockpit() {
       {header}
       {error && <ErrorText error={error} />}
       {note && <p className="rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-sm" role="status">{note}</p>}
+      {landed && <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm">{landed}</p>}
 
       <Card title={ch.name} actions={<Badge tone="stone">Levels {ch.levels[0]}–{ch.levels[1]} · party {partyLevel}</Badge>}>
         <p className="text-sm">{ch.goal}</p>

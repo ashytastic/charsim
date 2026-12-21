@@ -11,7 +11,8 @@ import { areaGroups, goTo, isAreaKey, locationOf, nearOnMap, normalizeCharacter,
 import type { AdventureFlow } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useFlow } from "../lib/flow";
-import { useAdventures, useCollection } from "../lib/content";
+import { useAdventures, useCampaignContent, useCollection, useMonsters } from "../lib/content";
+import { useHpFallback } from "../lib/hpFallback";
 import { supabase, must } from "../lib/supabase";
 import { Badge, Button, Card, ErrorText, Spinner } from "../components/ui";
 import { useFate } from "./Fate";
@@ -50,6 +51,12 @@ export default function Play() {
   const flow = flows.data?.find((f) => f.id === settings.adventure);
   const prog = useFlow(id, flow);
   const fate = useFate(id, settings.leniency);
+  // solo: hits and heals (fate, traps) land on the characters even with their sheets closed
+  const { content } = useCampaignContent(campaign.data);
+  const monsters = useMonsters(settings.solo);
+  const byId = useMemo(() => new Map((monsters.data ?? []).map((m) => [m.id, m])), [monsters.data]);
+  const [landed, setLanded] = useState<string | null>(null);
+  useHpFallback(id, { enabled: settings.solo, content, monsters: byId, onApplied: (a) => setLanded(`${a.name}: ${a.what}. ${a.lines.map((l) => l.label + (l.detail ? ` (${l.detail})` : "")).join("; ")}`), onError: setLanded });
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -107,6 +114,7 @@ export default function Play() {
       {header}
       {error && <ErrorText error={error} />}
       {note && <p className="rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-sm" role="status">{note}</p>}
+      {landed && <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm">{landed}</p>}
       {party.length === 0 && <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm">You have no finished character in this campaign yet: <Link className="text-accent hover:underline" to={`/campaign/${id}`}>make one</Link> first.</p>}
 
       <Card title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${isAreaKey(sc.key) ? `${sc.key}. ` : ""}${sc.name}` : ""}` : ch.name}

@@ -1,7 +1,8 @@
 /**
  * Combat tracker for a campaign's DM (or the admin), run from a saved encounter: initiative order, rounds and turns,
  * monster hit points, conditions and notes. Player characters are shown live from their sheets; damage or healing
- * for them goes through character_hp_events, so their own sheet applies it (temp HP, resistances, concentration).
+ * for them goes through character_hp_events, so their own sheet applies it (temp HP, resistances, concentration),
+ * or, when no sheet takes it within a few seconds, this tracker does with the same rules (lib/hpFallback).
  * The state is saved with the encounter (encounters.data.combat).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -16,6 +17,7 @@ import { CONDITIONS, DAMAGE_TYPES, type AdventureFlow, type Monster, type StatEn
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useCampaignContent, useCollection, useMonsters } from "../lib/content";
 import { saveFlow } from "../lib/flow";
+import { useHpFallback } from "../lib/hpFallback";
 import { supabase, must } from "../lib/supabase";
 import { cryptoRng } from "../lib/dice";
 import type { Json } from "../lib/database.types";
@@ -103,6 +105,14 @@ export default function Combat() {
     for (const m of byId.values()) if ([...m.traits, ...m.actions].some((t) => /spellcasting/i.test(t.name))) out.set(m.id, parseCasting(m, lookup));
     return out;
   }, [content, byId]);
+  // hits on characters land even with their sheet closed: taken here after a few seconds, logged
+  const logLines = useRef<(lines: string[], ended?: string[]) => void>(() => undefined);
+  useHpFallback(id, {
+    enabled: true, content, monsters: byId,
+    onApplied: (a) => logLines.current([`${a.name}, ${a.what}: ${a.lines.map((l) => `${l.label}${l.detail ? ` (${l.detail})` : ""}`).join("; ")}`,
+      ...a.ended.map((c) => `${a.name} loses concentration on ${c.name}`)], a.ended.map((c) => c.uid)),
+    onError: (m) => logLines.current([m]),
+  });
   const [state, setState] = useState<CombatState | null>(null);
   const [saved, setSaved] = useState<"saved" | "saving" | "error">("saved");
   const data = useRef<EncounterData>({});
@@ -139,6 +149,12 @@ export default function Combat() {
     return next;
   });
 
+  logLines.current = (lines: string[], ended: string[] = []) => set((s) => {
+    // concentration lost: its effects on monsters end too
+    let n = s;
+    for (const uid of ended) for (const c of n.combatants) if (c.effects?.some((e) => e.castUid === uid)) n = applyCombatEvent(n, c.uid, { kind: "effect-end", castUid: uid }, byId, cryptoRng, "");
+    return { ...n, log: [...(n.log ?? []), ...lines].slice(-50) };
+  });
   const claiming = useRef(false);
   useEffect(() => {
     const r = incoming.data?.[0];
@@ -215,7 +231,7 @@ export default function Combat() {
   const sendHp = async (c: Combatant, kind: "damage" | "healing", amount: number, type?: string) => {
     const event = { kind, spell: kind === "damage" ? "Damage" : "Healing", parts: [{ amount, ...(type ? { type } : {}) }] };
     const { error } = await supabase.from("character_hp_events").insert({ character_id: c.character!, campaign_id: id, from_name: "DM", event: event as unknown as NonNullable<Json> });
-    setNote(error ? `Couldn't reach ${c.name}'s sheet: ${error.message}` : `${amount} ${kind === "damage" ? `${type ?? ""} damage`.trim() : "healing"} sent to ${c.name}: their sheet applies it when it's open.`);
+    setNote(error ? `Couldn't reach ${c.name}'s sheet: ${error.message}` : `${amount} ${kind === "damage" ? `${type ?? ""} damage`.trim() : "healing"} sent to ${c.name}: their sheet applies it, or this tracker does after a few seconds if no sheet is open.`);
     void qc.invalidateQueries({ queryKey: ["hp-pending", id] });
   };
   /** A monster's attack or save to player sheets: the sheet checks its AC or rolls its own save, then resistances. */
@@ -389,7 +405,7 @@ export default function Combat() {
       )}
       {solo && state.round > 0 && active?.kind === "pc" && (
         <p className="rounded-md border border-accent/40 bg-accent/5 p-2 text-sm" role="status">
-          {active.name}'s turn: move your token on the map and act from your <Link className="text-accent hover:underline" to={`/character/${active.character}/play`}>sheet</Link> (attacks and spells on monsters land here), then press Next turn. Keep the sheet open: the monsters' hits land there.
+          {active.name}'s turn: move your token on the map and act from your <Link className="text-accent hover:underline" to={`/character/${active.character}/play`}>sheet</Link> (attacks and spells on monsters land here), then press Next turn.
         </p>
       )}
       {state.round > 0 && active && (

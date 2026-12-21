@@ -216,7 +216,7 @@ export default function Fate() {
             ))}
           </ul>
         )}
-        <p className="mt-2 text-xs text-muted">Returning brings the character back with 1 hit point; their sheet applies it when it's open.</p>
+        <p className="mt-2 text-xs text-muted">Returning brings the character back with 1 hit point; their sheet applies it, or the cockpit, tracker or Play page does if no sheet is open.</p>
       </Card>
 
       <Card title="Tellings">

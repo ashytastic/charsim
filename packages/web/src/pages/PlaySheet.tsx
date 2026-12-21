@@ -6,8 +6,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Ability, Effect } from "@cs/schema";
+import type { Effect } from "@cs/schema";
 import {
+  dropConc, hpOutcome, sumParts, takeDamage, takeHealing, type HpEvent,
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
   newUid, normalizeSettings, rechargeAtDawn, spellRoll, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
   type Companion, type CompanionKind, type CreatureView, type WildShapeState, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
@@ -51,8 +52,6 @@ const targetName = (t: Target) => (t.kind === "self" ? "you" : t.kind === "ally"
 /** initiative = a Dexterity check that also takes initiative-only dice (Gift of Alacrity). */
 type RollKind = "attack" | "save" | "check" | "initiative";
 
-/** Concentration ends: your own concentration buffs on yourself and on others end with it. */
-const dropConc = (x: Proto): Proto => ({ ...x, concentration: undefined, effects: x.effects.filter((e) => !(e.concentration && e.from === "you")), cast: x.cast.filter((c) => !c.concentration) });
 
 /** Stat colour: light blue when an active effect raises it, amber when one lowers it. */
 const tone = (now: number, was: number) => (now > was ? "text-sky-600 dark:text-sky-400" : now < was ? "text-amber-600 dark:text-amber-400" : "");
@@ -131,126 +130,6 @@ function rollDamage(expr: string, crit = false): { total: number; detail: string
 }
 
 // ------------------------------------------------------------------ hit points
-
-type HpCtx = { d: Derived; fv?: CreatureView; dice: Dice };
-/** What a hit-point change shows (toast lines) and does (a play-state update). */
-type HpResult = { lines: Line[]; apply: (x: Proto) => Proto };
-
-/**
- * Damage (PHB p. 197): temporary hit points first, then a Wild Shape form (PHB p. 67: at 0 you revert and the rest carries
- * over), then your own; dropping to 0 or taking damage at 0; a concentration save (DC 10 or half the damage).
- */
-function takeDamage(p: Proto, n: number, { d, fv, dice }: HpCtx): HpResult {
-  const fromTemp = Math.min(p.temp, n);
-  let rest = n - fromTemp;
-  const lines: Line[] = [];
-  let form = p.form;
-  if (form && fv) {
-    const toForm = Math.min(form.hp, rest);
-    const left = form.hp - toForm;
-    rest -= toForm;
-    lines.push(info(`${fv.name} form`, `${toForm} damage · ${left}/${fv.hpMax} HP left`));
-    if (left === 0) { lines.push(info("You revert", rest ? `${rest} damage carries over to your normal form` : "Back in your normal form")); form = undefined; }
-    else form = { ...form, hp: left };
-    if (!rest) {
-      const dc = Math.max(10, Math.floor(n / 2));
-      const r = p.concentration ? dice.d20(`Concentration save (DC ${dc})`, fv.abilities.con.save, "save") : undefined;
-      let endConc = false;
-      if (r) { if (r.line.total !== undefined) { endConc = r.line.total < dc; r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; } lines.push(r.line); }
-      return { lines, apply: (x) => { const y = { ...x, temp: x.temp - fromTemp, form }; return endConc ? dropConc(y) : y; } };
-    }
-  }
-  const hp = Math.max(0, p.hp - rest), overflow = rest - p.hp;
-  lines.push(info("Damage taken", `${n}${fromTemp ? ` (${fromTemp} from temporary HP)` : ""} · ${hp}/${d.hp.max} HP left`));
-  let endConc = false;
-  if (p.hp > 0 && hp === 0 && overflow >= d.hp.max) lines.push(info("Instant death", `${overflow} damage left over is at least your hit point maximum`));
-  else if (p.hp > 0 && hp === 0) lines.push(info("Down", "You fall unconscious and start making death saves"));
-  else if (p.hp === 0) lines.push(info("Death save failed", "Damage at 0 hit points counts as a failure"));
-  if (p.concentration && hp > 0) {
-    const dc = Math.max(10, Math.floor(n / 2));
-    const r = dice.d20(`Concentration save (DC ${dc})`, d.abilities.con.save, "save");
-    if (r.line.total !== undefined) { endConc = r.line.total < dc; r.line.detail += endConc ? ` · failed, ${p.concentration} ends` : " · concentration holds"; }
-    lines.push(r.line);
-  }
-  return {
-    lines,
-    apply: (x) => {
-      // instant death (PHB p. 197) is kept as three failed death saves: dead, as far as the sheet and the DM's tracker know
-      const instant = x.hp > 0 && x.hp - rest <= 0 && rest - x.hp >= d.hp.max;
-      const death = instant ? { ok: 0, fail: 3 } : x.hp === 0 ? { ...x.death, fail: Math.min(3, x.death.fail + 1) } : x.death;
-      const y = { ...x, form: hp === 0 ? undefined : form, temp: x.temp - fromTemp, hp, death };
-      return endConc || (hp === 0 && x.concentration) ? dropConc(y) : y;
-    },
-  };
-}
-
-/**
- * Healing: a Wild Shape form heals first; your own hit points reset death saves. A dead character (three failed death
- * saves) isn't healed: only the DM's fate system brings them back (`fate`: "revive" heals them, "stabilize" leaves them
- * stable at 0 hit points).
- */
-function takeHealing(p: Proto, n: number, { d, fv }: HpCtx, fate?: "revive" | "stabilize"): HpResult {
-  if (fate === "stabilize") return { lines: [info("Fate", "You cling to life: stable at 0 hit points")], apply: (x) => ({ ...x, hp: 0, death: { ok: 3, fail: 0 } }) };
-  if (p.death.fail >= 3 && !fate) return { lines: [info("Dead", "Healing has no effect on the dead")], apply: (x) => x };
-  if (p.form && fv) return {
-    lines: [info(`${fv.name} form healed`, `${n} · ${Math.min(fv.hpMax, p.form.hp + n)}/${fv.hpMax} HP`)],
-    apply: (x) => (x.form ? { ...x, form: { ...x.form, hp: Math.min(fv.hpMax, x.form.hp + n) } } : x),
-  };
-  return { lines: [info("Healed", `${n} · ${Math.min(d.hp.max, p.hp + n)}/${d.hp.max} HP`)], apply: (x) => ({ ...x, hp: Math.min(d.hp.max, x.hp + n), death: { ok: 0, fail: 0 } }) };
-}
-
-/** A spell's damage or healing on one character, as sent between sheets (character_hp_events.event): numbers only. */
-type HpEvent = {
-  kind: "damage" | "healing"; spell: string;
-  parts: { amount: number; type?: string }[];
-  /** Healing: every hit point (Power Word Heal). */
-  full?: boolean;
-  save?: { ability: Ability; dc: number; half: boolean };
-  attack?: { total: number; crit: boolean };
-  /** Spells and magic weapons (monsters' "nonmagical attacks" resistances don't apply). */
-  magical?: boolean;
-  /** The DM's fate system: "revive" heals even the dead, "stabilize" leaves the character stable at 0 hit points. */
-  fate?: "revive" | "stabilize";
-};
-const sumParts = (e: HpEvent) => e.parts.reduce((n, x) => n + x.amount, 0);
-
-/** Apply a spell to this character: the attack against its AC or its own saving throw, then resistances (PHB p. 197), then the damage. */
-function hpOutcome(ev: HpEvent, p: Proto, ctx: HpCtx): HpResult {
-  const { d, fv, dice } = ctx;
-  if (ev.kind === "healing") return takeHealing(p, ev.full ? (fv ? fv.hpMax : d.hp.max) : sumParts(ev), ctx, ev.fate);
-  const lines: Line[] = [];
-  let parts = ev.parts.map((x) => ({ ...x }));
-  if (ev.attack) {
-    const ac = fv ? fv.ac : d.ac.value;
-    if (!ev.attack.crit && ev.attack.total < ac) return { lines: [info("Missed", `Attack ${ev.attack.total} against your AC ${ac}`)], apply: (x) => x };
-    lines.push(info(ev.attack.crit ? "Critical hit" : "Hit", `Attack ${ev.attack.total} against your AC ${ac}`));
-  }
-  if (ev.save) {
-    const mod = fv ? fv.abilities[ev.save.ability].save : d.abilities[ev.save.ability].save;
-    const r = dice.d20(`${ABILITY_NAMES[ev.save.ability]} save (DC ${ev.save.dc})`, mod, "save");
-    const total = sumParts(ev);
-    if (r.line.total === undefined) {
-      r.line.note = ev.save.half ? `Full damage applied. If you make it, use Heal to give back ${total - Math.floor(total / 2)}` : `Full damage applied. If you make it, use Heal to give back ${total}`;
-      lines.push(r.line);
-    } else {
-      const ok = r.line.total >= ev.save.dc;
-      r.line.detail += ok ? (ev.save.half ? " · made it: half damage" : " · made it: no damage") : " · failed";
-      lines.push(r.line);
-      if (ok) parts = parts.map((x) => ({ ...x, amount: ev.save!.half ? Math.floor(x.amount / 2) : 0 }));
-    }
-  }
-  const has = (list: string[], t: string) => list.some((x) => x.toLowerCase() === t);
-  for (const x of parts) {
-    if (!x.type || !x.amount) continue;
-    if (has(d.defenses.immunities, x.type)) { lines.push(info("Immune", `No ${x.type} damage`)); x.amount = 0; }
-    else if (has(d.defenses.resistances, x.type)) { lines.push(info("Resistant", `${x.type} damage ${x.amount} → ${Math.floor(x.amount / 2)}`)); x.amount = Math.floor(x.amount / 2); }
-    else if (has(d.defenses.vulnerabilities, x.type)) { lines.push(info("Vulnerable", `${x.type} damage ${x.amount} → ${x.amount * 2}`)); x.amount *= 2; }
-  }
-  const n = parts.reduce((a, x) => a + x.amount, 0);
-  if (!n) return { lines: [...lines, info("No damage", "")], apply: (x) => x };
-  const r = takeDamage(p, n, ctx);
-  return { lines: [...lines, ...r.lines], apply: r.apply };
-}
 
 // ------------------------------------------------------------------ page
 

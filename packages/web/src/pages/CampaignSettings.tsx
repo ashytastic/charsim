@@ -82,7 +82,7 @@ export default function CampaignSettings() {
           <input type="checkbox" className="mt-1" checked={cur.solo} disabled={!cur.adventure} onChange={(ev) => set({ solo: ev.target.checked })} />
           <span>
             <span className="font-medium">Play without a DM</span>
-            <span className="block text-xs text-muted">The Play page tells the adventure's story and offers what you can do next; in combat, monsters take their turns by themselves. Make your own character in this campaign and keep its sheet open during fights: hits land there.{!cur.adventure ? " Pick an adventure first." : ""}</span>
+            <span className="block text-xs text-muted">The Play page tells the adventure's story and offers what you can do next; in combat, monsters take their turns by themselves. Make your own character in this campaign: hits land on it whether its sheet is open or not.{!cur.adventure ? " Pick an adventure first." : ""}</span>
           </span>
         </label>
       </Card>
