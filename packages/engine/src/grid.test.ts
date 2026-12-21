@@ -170,6 +170,23 @@ describe("deploy", () => {
       expect(xs.every((x) => x < 16) || xs.every((x) => x > 16)).toBe(true);
     }
   });
+  it("puts each side's back line (archers, casters) 10–15 ft behind its front line", () => {
+    const g = blankGrid(40, 40);
+    const m = (x: number, y: number) => ({ x, y, size: "medium" as const });
+    for (let s = 1; s < 30; s++) {
+      const d = deploy(g, ["medium", "medium", { size: "medium", back: true }], ["medium", { size: "medium", back: true }, { size: "medium", back: true }], { rng: rng(s) })!;
+      const toFoes = (sq: Square) => Math.min(...d.foes.map(([x, y]) => distanceFt(m(...sq), m(x, y))));
+      const toParty = (sq: Square) => Math.min(...d.party.map(([x, y]) => distanceFt(m(...sq), m(x, y))));
+      const frontGap = Math.min(toFoes(d.party[0]!), toFoes(d.party[1]!));
+      expect(toFoes(d.party[2]!)).toBeGreaterThanOrEqual(frontGap + 5); // further from the enemy than the front line
+      expect(Math.min(distanceFt(m(...d.party[2]!), m(...d.party[0]!)), distanceFt(m(...d.party[2]!), m(...d.party[1]!)))).toBeLessThanOrEqual(25); // but close behind it
+      for (const b of [d.foes[1]!, d.foes[2]!]) expect(toParty(b)).toBeGreaterThanOrEqual(toParty(d.foes[0]!) + 5);
+    }
+  });
+  it("keeps everyone together when the whole side fights from the back", () => {
+    const d = deploy(blankGrid(30, 30), [{ size: "medium", back: true }, { size: "medium", back: true }], ["medium"], { rng: rng(4) })!;
+    expect(distanceFt({ x: d.party[0]![0], y: d.party[0]![1], size: "medium" }, { x: d.party[1]![0], y: d.party[1]![1], size: "medium" })).toBeLessThanOrEqual(10);
+  });
   it("returns null when nothing fits", () => {
     expect(deploy(G(["..", ".."]), ["huge"], ["medium"], { rng: rng(3) })).toBeNull();
   });

@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { deploy, foesStanding, squaresOf, type CombatState, type Derived, type Diagonals } from "@cs/engine";
+import { deploy, fightsAtRange, foesStanding, pcFightsAtRange, squaresOf, type CombatState, type Derived, type Diagonals } from "@cs/engine";
 import type { StoryData } from "../lib/story";
 import type { Monster } from "@cs/schema";
 import { combatToken, engineGrid, gridOf, tokensOf, type GridSpec, type MapToken } from "../components/BattleGrid";
@@ -83,7 +83,12 @@ export function BattleSetup({ campaignId, qc, maps, state, byId, party, diagonal
       });
       const pcs = made.filter((t) => t.side === "party"), foes = made.filter((t) => t.side !== "party");
       const taken = keep.flatMap((t) => squaresOf(t, t.x, t.y));
-      const spots = deploy(engineGrid(grid, diagonals), pcs.map((t) => t.size), foes.map((t) => t.size), { taken });
+      // archers and casters start 10–15 ft behind their side's front line
+      const back = (t: (typeof made)[number]) => {
+        const p = t.character ? party.get(t.character) : undefined, m = t.monster ? byId.get(t.monster) : undefined;
+        return p ? pcFightsAtRange(p.d) : m ? fightsAtRange(m) : false;
+      };
+      const spots = deploy(engineGrid(grid, diagonals), pcs.map((t) => ({ size: t.size, back: back(t) })), foes.map((t) => ({ size: t.size, back: back(t) })), { taken });
       if (!spots) throw new Error("There's no room for everyone on that map.");
       const tokens: MapToken[] = [
         ...keep,

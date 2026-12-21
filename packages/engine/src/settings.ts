@@ -1,4 +1,5 @@
 import type { Book } from "@cs/schema";
+import { TACTIC_FEATURES, type Tactics } from "./ai.ts";
 
 export type AbilityMethod = "point-buy" | "standard-array" | "rolled" | "manual";
 export type HpMethod = "average" | "roll" | "either";
@@ -26,6 +27,8 @@ export type CampaignSettings = {
   diagonals: "5" | "5-10";
   /** The monster AI's leniency (engine ai.ts): "off" plays to win, "gentle" spares downed and nearly-down characters, "kind" also holds back big abilities. */
   leniency: "off" | "gentle" | "kind";
+  /** What the monster AI learned from the DM's picks (engine learnTactics): a weight per tactic feature, ±6. */
+  tactics?: Tactics;
 };
 
 export const DEFAULT_SETTINGS: CampaignSettings = {
@@ -53,6 +56,8 @@ export function normalizeSettings(raw: unknown): CampaignSettings {
   if (!Array.isArray(merged.books)) merged.books = [];
   if (merged.diagonals !== "5-10") merged.diagonals = "5";
   if (!["off", "gentle", "kind"].includes(merged.leniency)) merged.leniency = "gentle";
+  const t = (merged.tactics && typeof merged.tactics === "object" ? merged.tactics : {}) as Record<string, unknown>;
+  merged.tactics = Object.fromEntries(TACTIC_FEATURES.flatMap((f) => (typeof t[f] === "number" && Number.isFinite(t[f]) ? [[f, Math.max(-6, Math.min(6, t[f] as number))]] : [])));
   return merged;
 }
 

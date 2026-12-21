@@ -470,13 +470,18 @@ function cluster(g: BattleGrid, cx: number, cy: number, sizes: CreatureSize[], t
 }
 
 export type Deployment = { party: Square[]; foes: Square[] };
+/** Someone to place: a size, and whether they fight from the back (archers, casters). */
+export type DeployUnit = CreatureSize | { size: CreatureSize; back?: boolean };
+const sizeOfUnit = (u: DeployUnit) => (typeof u === "string" ? u : u.size);
+const isBack = (u: DeployUnit) => typeof u !== "string" && !!u.back;
 /**
  * Where a fight starts on a battle map (our heuristic, the DM moves tokens as they like): the party grouped on one
  * side, the foes grouped about `gapFt` away across the map, both on open or difficult ground that connects on foot,
- * clear of the squares already `taken`. Tries random directions; a smaller gap if the map is too cramped.
- * Returns null when there's no room. Positions are top-left squares, in the order of the sizes given.
+ * clear of the squares already `taken`. Each side's back line (archers, casters) stands 10–15 ft behind its front line,
+ * away from the other side, when there's room (else with the front). Tries random directions; a smaller gap if the map
+ * is too cramped. Returns null when there's no room. Positions are top-left squares, in the order given.
  */
-export function deploy(grid: BattleGrid, party: CreatureSize[], foes: CreatureSize[], opts: { gapFt?: number; rng?: () => number; taken?: Square[] } = {}): Deployment | null {
+export function deploy(grid: BattleGrid, party: DeployUnit[], foes: DeployUnit[], opts: { gapFt?: number; rng?: () => number; taken?: Square[] } = {}): Deployment | null {
   const rng = opts.rng ?? Math.random;
   const taken = new Set((opts.taken ?? []).map(([x, y]) => key(x, y)));
   const want = Math.max(2, Math.round((opts.gapFt ?? 40) / SQUARE_FT));
@@ -488,6 +493,24 @@ export function deploy(grid: BattleGrid, party: CreatureSize[], foes: CreatureSi
     regions.set(key(x, y), r);
     return r;
   };
+  // one side: the front line around (cx, cy), the back line `depth` squares further from the enemy (along −(ux, uy))
+  const side = (units: DeployUnit[], cx: number, cy: number, ux: number, uy: number, depth: number, used: Set<string>, region: Set<string>): Square[] | null => {
+    const all = units.map((u, i) => [u, i] as const);
+    const front = all.filter(([u]) => !isBack(u)), back = all.filter(([u]) => isBack(u));
+    const out: Square[] = new Array(units.length);
+    const put = (list: (readonly [DeployUnit, number])[], x: number, y: number, r: number) => {
+      const got = cluster(grid, x, y, list.map(([u]) => sizeOfUnit(u)), used, region, r);
+      if (!got) return false;
+      got.forEach((sq, j) => { out[list[j]![1]] = sq; squaresOf({ size: sizeOfUnit(list[j]![0]) }, sq[0], sq[1]).forEach(([a, b]) => used.add(key(a, b))); });
+      return true;
+    };
+    if (!front.length || !back.length) return put(all, cx, cy, radius) ? out : null;
+    if (!put(front, cx, cy, radius)) return null;
+    const bx = Math.round(cx - ux * depth), by = Math.round(cy - uy * depth);
+    // the back line close behind its own front: a tight radius, so it doesn't spill forward
+    if (standable(grid, bx, by) && region.has(key(bx, by)) && put(back, bx, by, Math.max(2, Math.ceil(Math.sqrt(back.length)) + 1))) return out;
+    return put(back, cx, cy, radius) ? out : null;
+  };
   for (const scale of [1, 0.6, 0.3]) {
     const gap = Math.max(2, Math.round(want * scale));
     for (let attempt = 0; attempt < 80; attempt++) {
@@ -498,11 +521,11 @@ export function deploy(grid: BattleGrid, party: CreatureSize[], foes: CreatureSi
       if (!standable(grid, px, py) || !standable(grid, fx, fy)) continue;
       const region = regionOf(px, py);
       if (!region.has(key(fx, fy))) continue;
-      const ps = cluster(grid, px, py, party, taken, region, radius);
-      if (!ps) continue;
+      const depth = rng() < 0.5 ? 2 : 3; // 10 or 15 feet
       const used = new Set(taken);
-      ps.forEach(([x, y], i) => squaresOf({ size: party[i]! }, x, y).forEach(([a2, b]) => used.add(key(a2, b))));
-      const fs = cluster(grid, fx, fy, foes, used, region, radius);
+      const ps = side(party, px, py, Math.cos(a), Math.sin(a), depth, used, region);
+      if (!ps) continue;
+      const fs = side(foes, fx, fy, -Math.cos(a), -Math.sin(a), depth, used, region);
       if (fs) return { party: ps, foes: fs };
     }
   }

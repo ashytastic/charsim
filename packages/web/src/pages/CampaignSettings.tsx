@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { normalizeSettings, type AbilityMethod, type CampaignSettings as Settings } from "@cs/engine";
+import { describeTactics, normalizeSettings, type AbilityMethod, type CampaignSettings as Settings } from "@cs/engine";
 import type { Book } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { BOOK_NAMES, useAdventures, useAvailableBooks } from "../lib/content";
@@ -90,6 +90,15 @@ export default function CampaignSettings() {
             <option value="kind">Kind: also hold back breath weapons and other big abilities while the party struggles</option>
           </Select>
           <p className="mt-1 text-xs text-muted">How the combat tracker's monster suggestions treat the party. You approve every suggestion.</p>
+        </div>
+        <div className="mt-3" aria-label="What the monster AI learned">
+          <p className="text-sm font-medium">What the monster AI learned from your picks</p>
+          {describeTactics(cur.tactics ?? {}).length ? (
+            <>
+              <ul className="mt-1 list-disc pl-5 text-sm text-muted">{describeTactics(cur.tactics ?? {}).map((t) => <li key={t}>Monsters {t}</li>)}</ul>
+              <Button variant="ghost" className="mt-1 px-2 py-0.5 text-xs" onClick={() => set({ tactics: {} })}>Forget what it learned</Button>
+            </>
+          ) : <p className="mt-1 text-xs text-muted">Nothing yet. When you pick one of the other options a monster considered instead of its suggestion, it leans a little more toward choices like yours next time.</p>}
         </div>
       </Card>
 

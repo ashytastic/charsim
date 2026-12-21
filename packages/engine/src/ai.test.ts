@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Monster, StatEntry } from "@cs/schema";
-import { areaOf, attackMode, hitChance, planTurn, saveChance, type Unit } from "./ai.ts";
+import { areaOf, attackMode, describeTactics, fightsAtRange, hitChance, learnTactics, planTurn, saveChance, type Unit } from "./ai.ts";
 import { blankGrid, distanceFt } from "./grid.ts";
 
 // Invented creatures (app/ is public: no book text here).
@@ -111,5 +111,36 @@ describe("planTurn", () => {
     expect(p.move!.cost).toBeLessThanOrEqual(30);
     const mindless = planTurn({ grid: g, units, me: "b", monster: { ...brute, type: "undead" } as Monster });
     expect(mindless.kind).toBe("attack");
+  });
+});
+
+describe("learning and the back line", () => {
+  it("tells who fights from the back", () => {
+    expect(fightsAtRange(archer)).toBe(true);
+    expect(fightsAtRange(brute)).toBe(false);
+    const caster = mon("Hedge Mage", [melee("Staff", 3, 3, "1d6")], { traits: [{ name: "Spellcasting", text: "It is a spellcaster." } as StatEntry] });
+    expect(fightsAtRange(caster)).toBe(true);
+  });
+  it("learnTactics steps toward the DM's pick, within bounds; the proposal itself changes nothing", () => {
+    expect(learnTactics({}, { approach: 1, distance: 0 }, { approach: 0, distance: 1 })).toEqual({ approach: 1, distance: -1 });
+    expect(learnTactics({ focus: 5.5 }, { focus: 1 }, { focus: 0 })).toEqual({ focus: 6 });
+    expect(learnTactics({ area: 0.5 }, { area: 1 }, { area: 1 })).toEqual({ area: 0.5 });
+    expect(describeTactics({ backline: 0.9, risk: -0.05 })).toEqual(["goes for the archers and casters (+0.9)"]);
+  });
+  it("offers alternatives as full turns with features", () => {
+    const units = [M("b", 0, 0), U("fighter", 5, 0, { ac: 18 }), U("wizard", 5, 3, { ac: 11, back: true })];
+    const p = planTurn({ grid: g, units, me: "b", monster: brute });
+    expect(p.features.approach).toBeGreaterThan(0);
+    expect(p.alternatives.length).toBeGreaterThan(0);
+    for (const a of p.alternatives) expect(a.summary).not.toBe(p.summary);
+  });
+  it("the DM's picks change its mind: taught to leave the back line alone, the brute goes for the fighter", () => {
+    // the wizard is easier to hit (AC 11 vs 18): untaught, the brute swings at the wizard
+    const units = [M("b", 0, 0), U("fighter", 4, 0, { ac: 18 }), U("wizard", 4, 2, { ac: 11, back: true })];
+    const before = planTurn({ grid: g, units, me: "b", monster: brute });
+    expect(before.attacks[0]!.target).toBe("wizard");
+    const p = planTurn({ grid: g, units, me: "b", monster: brute, tactics: { backline: -5 } });
+    expect(p.attacks[0]!.target).toBe("fighter");
+    expect(p.why.some((w) => /earlier picks changed its mind/.test(w))).toBe(true);
   });
 });

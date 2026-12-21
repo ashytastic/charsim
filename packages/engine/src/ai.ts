@@ -9,6 +9,7 @@
  * accept/override is what will tune them later.
  */
 import type { Ability, Monster, StatEntry } from "@cs/schema";
+import type { Derived } from "./derive.ts";
 import { areaSquares, cover, COVER_BONUS, distanceFt, footprint, movement, opportunityAttacks, SQUARE_FT, type Area, type BattleGrid, type Square, type Token } from "./grid.ts";
 import { hitDamage, multiattackPlan } from "./monster-turn.ts";
 
@@ -23,11 +24,23 @@ export type Unit = Token & {
   saves?: Partial<Record<Ability, number>>;
   /** Rough damage of one of its attacks, for opportunity-attack risk; default 6. */
   threat?: number;
+  /** Fights from the back line (an archer or caster): fightsAtRange / pcFightsAtRange. */
+  back?: boolean;
 };
 export type PlannedAttack = { entry: string; target: string; mode: RollMode; option: number; expected: number; melee: boolean };
 export type AreaShape = Area | { shape: "aura"; radius: number };
 export type PlannedArea = { entry: string; shape: AreaShape; targets: string[]; allies: string[]; expected: number };
-export type TurnPlan = {
+/**
+ * What a turn option looks like to the learning (each 0 to about 1): how far it moves, the opportunity attacks it
+ * risks, how many enemies can hit it where it ends, how far it ends from the nearest enemy, how much of its damage
+ * goes to wounded targets and to the enemy's back line, and whether it uses an area ability.
+ */
+export const TACTIC_FEATURES = ["approach", "risk", "exposed", "distance", "focus", "backline", "area"] as const;
+export type TacticFeature = (typeof TACTIC_FEATURES)[number];
+export type Features = Partial<Record<TacticFeature, number>>;
+/** Learned weights per feature (campaign settings "tactics"), added to every option's score. */
+export type Tactics = Partial<Record<TacticFeature, number>>;
+export type TurnChoice = {
   kind: "attack" | "area" | "dash" | "flee" | "hold";
   move?: { to: Square; path: Square[]; cost: number; oas: string[]; dash?: boolean; disengage?: boolean };
   attacks: PlannedAttack[];
@@ -35,13 +48,47 @@ export type TurnPlan = {
   score: number;
   summary: string;
   why: string[];
-  alternatives: { summary: string; score: number }[];
+  features: Features;
 };
+export type TurnPlan = TurnChoice & { alternatives: TurnChoice[] };
 export type TurnInput = {
   grid: BattleGrid; units: Unit[]; me: string; monster: Monster;
   /** Recharge abilities it has spent; feet it already moved this turn. */
   spent?: string[]; moved?: number; leniency?: Leniency;
+  /** What the DM's past picks taught it (learnTactics). */
+  tactics?: Tactics;
 };
+
+/** How far one pick moves the weights, and their bounds, in points of expected damage per unit of a feature. Our numbers. */
+const LEARN_RATE = 1, LEARN_MAX = 6;
+/**
+ * The DM picked `chosen` over the AI's `proposed`: move each weight toward what the chosen option has more of
+ * (a perceptron step), within ±6. Picking the proposal itself changes nothing.
+ */
+export function learnTactics(t: Tactics, chosen: Features, proposed: Features, rate = LEARN_RATE): Tactics {
+  const out: Tactics = { ...t };
+  for (const f of TACTIC_FEATURES) {
+    const d = (chosen[f] ?? 0) - (proposed[f] ?? 0);
+    if (!d) continue;
+    const v = clamp((out[f] ?? 0) + rate * d, -LEARN_MAX, LEARN_MAX);
+    if (Math.abs(v) < 0.01) delete out[f]; else out[f] = Math.round(v * 100) / 100;
+  }
+  return out;
+}
+const TACTIC_WORDS: Record<TacticFeature, [string, string]> = {
+  approach: ["moves in more readily", "moves less, holds its ground"],
+  risk: ["risks opportunity attacks more", "avoids opportunity attacks more"],
+  exposed: ["ends turns in reach of more enemies", "stays out of the enemies' reach"],
+  distance: ["keeps its distance", "closes in"],
+  focus: ["finishes off wounded targets", "spreads its damage"],
+  backline: ["goes for the archers and casters", "leaves the back line alone"],
+  area: ["uses breath weapons and other areas more", "uses areas less"],
+};
+/** What the learned weights mean, in words, strongest first. */
+export const describeTactics = (t: Tactics) =>
+  TACTIC_FEATURES.filter((f) => Math.abs(t[f] ?? 0) >= 0.1).sort((a, b) => Math.abs(t[b]!) - Math.abs(t[a]!))
+    .map((f) => `${TACTIC_WORDS[f][t[f]! > 0 ? 0 : 1]} (${t[f]! > 0 ? "+" : ""}${t[f]})`);
+export const learnedValue = (t: Tactics | undefined, f: Features) => TACTIC_FEATURES.reduce((s, k) => s + (t?.[k] ?? 0) * (f[k] ?? 0), 0);
 
 /** How much more an attack of its own style is worth to it (brute: melee, archer: ranged). Our weight. */
 const ROLE_BONUS = 1.2;
@@ -114,6 +161,39 @@ export function areaOf(text: string): AreaSpec | undefined {
   return undefined;
 }
 
+/** Its best ranged attack is worth at least its best melee one (against a typical AC 14). */
+function archerOf(weapons: Weapon[]): boolean {
+  const ranged = weapons.filter((w) => !w.melee), melee = weapons.filter((w) => w.melee);
+  const bestOf = (ws: Weapon[]) => Math.max(0, ...ws.map((w) => w.avg * hitChance(w.toHit, 14)));
+  return ranged.length > 0 && bestOf(ranged) >= bestOf(melee);
+}
+/**
+ * Does this monster fight from the back line (where a fight starts, and how it moves)? Archers, and spellcasters
+ * whose melee is weak (a cult fanatic's dagger). Our heuristic.
+ */
+export function fightsAtRange(m: Monster): boolean {
+  const weapons = weaponsOf(m.actions);
+  if (archerOf(weapons)) return true;
+  const melee = Math.max(0, ...weapons.filter((w) => w.melee).map((w) => w.avg));
+  return m.traits.some((t) => /spellcasting/i.test(t.name)) && melee <= 7;
+}
+const BACK_CLASSES = ["wizard", "sorcerer", "warlock"];
+const RANGED_WEAPON = /bow|crossbow|sling|blowgun|dart/i;
+/**
+ * Does this character fight from the back line? A wizard, sorcerer or warlock by main class, or someone whose ranged
+ * weapon hits better than anything they hold in melee (a ranger's longbow ties count). Our heuristic.
+ */
+export function pcFightsAtRange(d: Derived): boolean {
+  const main = [...d.classes].sort((a, b) => b.level - a.level)[0]?.id ?? "";
+  if (BACK_CLASSES.includes(main)) return true;
+  const weapons = d.attacks.filter((a) => !a.custom && a.uid !== "unarmed");
+  const ranged = weapons.filter((a) => RANGED_WEAPON.test(a.name) && a.notes.some((n) => /^range /.test(n)));
+  if (!ranged.length) return false;
+  const best = (xs: typeof weapons) => Math.max(-99, ...xs.map((a) => a.bonus));
+  const r = best(ranged), m = best(weapons.filter((a) => !ranged.includes(a)));
+  return r > m || (r === m && main === "ranger");
+}
+
 // ---------------------------------------------------------------- planning
 
 type Option = { score: number; summary: string; why: string[]; attacks: PlannedAttack[]; area?: PlannedArea; kind: TurnPlan["kind"] };
@@ -162,7 +242,7 @@ export function planTurn(input: TurnInput): TurnPlan {
     const best = spots.reduce((a, b) => (nearestHostile(...b.sq) > nearestHostile(...a.sq) || (nearestHostile(...b.sq) === nearestHostile(...a.sq) && b.cost < a.cost) ? b : a));
     const surrender = int >= 6 && monster.type === "humanoid";
     return {
-      kind: "flee", attacks: [], score: 0, alternatives: [],
+      kind: "flee", attacks: [], score: 0, alternatives: [], features: {},
       move: { to: best.sq, path: best.path, cost: best.cost, oas: [], dash: !engaged, disengage: engaged },
       summary: `Flees: ${engaged ? "Disengage" : "Dash"}, ${best.cost} ft away${surrender ? " (or surrenders)" : ""}`,
       why: [`${me.hp}/${me.maxHp} HP, ${alliesUp} ${alliesUp === 1 ? "ally" : "allies"} standing against ${hostilesUp}: the fight is lost for it (leniency ${leniency}).`,
@@ -194,8 +274,7 @@ export function planTurn(input: TurnInput): TurnPlan {
   const multi = monster.actions.find((e) => /^multiattack/i.test(e.name));
   const plan = multi ? multiattackPlan(multi.text, monster.actions) : undefined;
   const ranged = weapons.filter((w) => !w.melee), melee = weapons.filter((w) => w.melee);
-  const bestOf = (ws: Weapon[]) => Math.max(0, ...ws.map((w) => w.avg * hitChance(w.toHit, 14)));
-  const archer = ranged.length > 0 && bestOf(ranged) >= bestOf(melee);
+  const archer = archerOf(weapons);
   if (archer) why.push(`${monster.name} fights best at range: it keeps its distance.`);
 
   const attacksFrom = (sq: Square, withCover: boolean): Option => {
@@ -318,7 +397,17 @@ export function planTurn(input: TurnInput): TurnPlan {
   // ---- score every square; ranged cover and areas only on the most promising ones (they cost more to check)
   const spots = spotsFor(speed - moved, true);
   const threatened = (sq: Square) => hostiles.filter((h) => up(h) && !h.incapacitated && distanceFt({ ...me, x: sq[0], y: sq[1] }, h, d) <= (h.reach ?? 5)).length;
-  const place = (s: Spot) => -s.risk - s.cost * 0.02 - (archer ? 2 * threatened(s.sq) : 0) - (int <= 4 ? s.cost * 0.05 : 0);
+  // what the DM's past picks taught it: weights on the features of a square, and of what it does from there
+  const tactics = input.tactics;
+  const spotFeatures = (s: Spot): Features => ({ approach: s.cost / 30, risk: s.risk / 10, exposed: threatened(s.sq), distance: Math.min(60, nearestHostile(...s.sq)) / 30 });
+  const optionFeatures = (o: Option): Features => {
+    const hits = o.area ? o.area.targets.map((t) => ({ t, v: 1 })) : o.attacks.map((a) => ({ t: a.target, v: a.expected }));
+    const all = hits.reduce((t, h) => t + h.v, 0) || 1;
+    const share = (ok: (u: Unit) => boolean) => hits.filter((h) => { const u = units.find((x) => x.uid === h.t); return !!u && ok(u); }).reduce((t, h) => t + h.v, 0) / all;
+    return { focus: share((u) => u.hp <= u.maxHp / 2), backline: share((u) => !!u.back), area: o.kind === "area" ? 1 : 0 };
+  };
+  const basePlace = (s: Spot) => -s.risk - s.cost * 0.02 - (archer ? 2 * threatened(s.sq) : 0) - (int <= 4 ? s.cost * 0.05 : 0);
+  const place = (s: Spot) => basePlace(s) + learnedValue(tactics, spotFeatures(s));
   const rough = spots.map((s) => ({ s, o: attacksFrom(s.sq, false) })).sort((a, b) => b.o.score + place(b.s) - (a.o.score + place(a.s)));
   const here = spots.find((s) => s.cost === 0) ?? spots[0]!;
   const near = [...spots].sort((a, b) => nearestHostile(...a.sq) - nearestHostile(...b.sq)).slice(0, 8);
@@ -332,15 +421,23 @@ export function planTurn(input: TurnInput): TurnPlan {
     const o = areaEntries.length ? areaFrom(s.sq) : undefined;
     if (o && o.score > 0) options.push({ s, o });
   }
-  const total = (x: { s: Spot; o: Option }) => x.o.score + place(x.s);
+  const total = (x: { s: Spot; o: Option }) => x.o.score + place(x.s) + learnedValue(tactics, optionFeatures(x.o));
+  const untaught = (x: { s: Spot; o: Option }) => x.o.score + basePlace(x.s);
   options.sort((a, b) => total(b) - total(a));
+  const featuresOf = (x: { s: Spot; o: Option }): Features => ({ ...spotFeatures(x.s), ...optionFeatures(x.o) });
 
   const moveOf = (s: Spot, dash = false) => (s.cost ? { move: { to: s.sq, path: s.path, cost: s.cost, oas: s.oas.map(name), ...(dash ? { dash: true } : {}) } } : {});
   const describe = (x: { s: Spot; o: Option }) => `${x.s.cost ? `Move ${x.s.cost} ft, ` : ""}${x.o.summary}`;
-  const alternatives: TurnPlan["alternatives"] = [];
+  const choice = (x: { s: Spot; o: Option }, lines: string[]): TurnChoice => ({
+    kind: x.o.kind, attacks: x.o.attacks, ...(x.o.area ? { area: x.o.area } : {}), ...moveOf(x.s),
+    score: Math.round(total(x) * 10) / 10, summary: describe(x), why: lines, features: featuresOf(x),
+  });
+  const alternatives: TurnChoice[] = [];
+  // other options worth offering: different summaries, and different ends (another square or another kind of turn)
   for (const x of options.slice(1)) {
     const summary = describe(x);
-    if (!alternatives.some((a) => a.summary === summary) && alternatives.length < 3) alternatives.push({ summary, score: Math.round(total(x) * 10) / 10 });
+    if (alternatives.length >= 3 || summary === describe(options[0]!) || alternatives.some((a) => a.summary === summary)) continue;
+    alternatives.push(choice(x, [...x.o.why, ...(x.s.oas.length ? [`Moving there provokes an opportunity attack from ${x.s.oas.map(name).join(", ")}.`] : [])]));
   }
 
   const best = options[0];
@@ -353,18 +450,20 @@ export function planTurn(input: TurnInput): TurnPlan {
     if (best.o.area) lines.push(`Expected value of the area: ${Math.round(best.o.area.expected)} damage on enemies, minus allies caught.`);
     lines.push(...best.o.why);
     if (best.s.oas.length) lines.push(`Moving there provokes an opportunity attack from ${best.s.oas.map(name).join(", ")}.`);
-    return { kind: best.o.kind, attacks: best.o.attacks, ...(best.o.area ? { area: best.o.area } : {}), ...moveOf(best.s), score: Math.round(total(best) * 10) / 10, summary: describe(best), why: lines, alternatives };
+    const plain = options.reduce((a, b) => (untaught(b) > untaught(a) ? b : a));
+    if (plain !== best) lines.push(`Your earlier picks changed its mind: without them it would ${describe(plain).replace(/^./, (c) => c.toLowerCase())}.`);
+    return { ...choice(best, lines), alternatives };
   }
 
   // ---- nothing to attack this turn: Dash toward the nearest enemy it may attack
   const targets = hostiles.filter((h) => up(h) || leniency === "off");
-  if (!targets.length) return { kind: "hold", attacks: [], score: 0, summary: "Holds its position: no enemy to fight", why: [...why, "No enemy left standing that it would attack."], alternatives };
+  if (!targets.length) return { kind: "hold", attacks: [], score: 0, summary: "Holds its position: no enemy to fight", why: [...why, "No enemy left standing that it would attack."], features: {}, alternatives };
   const want = archer ? Math.max(...ranged.map((w) => w.normal)) : Math.max(5, ...melee.map((w) => w.reach));
   const dashSpots = spotsFor(speed * 2 - moved, true);
   const gap = (s: Spot) => Math.max(0, Math.min(...targets.map((t) => distanceFt({ ...me, x: s.sq[0], y: s.sq[1] }, t, d))) - want);
   const go = dashSpots.reduce((a, b) => (gap(b) - b.risk < gap(a) - a.risk || (gap(b) === gap(a) && b.cost < a.cost) ? b : a));
   return {
-    kind: "dash", attacks: [], score: 0, ...moveOf(go, true),
+    kind: "dash", attacks: [], score: 0, ...moveOf(go, true), features: spotFeatures(go),
     summary: go.cost ? `Dash ${go.cost} ft toward ${targets.reduce((a, b) => (distanceFt({ ...me, x: go.sq[0], y: go.sq[1] }, b, d) < distanceFt({ ...me, x: go.sq[0], y: go.sq[1] }, a, d) ? b : a)).name}` : "Holds its position: no way closer",
     why: [...why, "No enemy is in reach or range from anywhere it can move this turn, so it Dashes.", ...(go.oas.length ? [`The path provokes an opportunity attack from ${go.oas.map(name).join(", ")}.`] : [])],
     alternatives,
