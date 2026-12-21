@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Monster, Spell, SpellDamage, StatEntry } from "@cs/schema";
+import type { Monster, Spell, SpellDamage, SpellEffect, StatEntry } from "@cs/schema";
 import { castOptions, parseCasting, spellIndex } from "./monster-spells.ts";
 import { planTurn, type Unit } from "./ai.ts";
 import { blankGrid } from "./grid.ts";
@@ -110,5 +110,47 @@ describe("planTurn with spells", () => {
     const units = [U("me", 2, 2, { side: "monster", pc: false, hp: 40, maxHp: 40 }), U("a", 3, 2)];
     const p = planTurn({ grid: g, units, me: "me", monster: sage, leniency: "off" });
     expect(p.attacks[0]?.entry).toBe("Staff");
+  });
+});
+
+describe("spells beyond damage", () => {
+  const range = (distance: number) => ({ kind: "ranged", distance, unit: "feet" }) as Spell["range"];
+  const conc = { duration: { kind: "timed", amount: 1, unit: "minute", concentration: true } } as Partial<Spell>;
+  const EXTRA = [
+    spell("mend-touch", "Mend Touch", 1, { kind: "touch" } as Spell["range"]),
+    spell("quick-mend", "Quick Mend", 1, range(60), "", { castingTime: { amount: 1, unit: "bonus-action" } } as Partial<Spell>),
+    spell("stone-grip", "Stone Grip", 2, range(60), "Choose a humanoid. The target must succeed on a Wisdom saving throw or be paralyzed for the duration.", { ...conc, higherLevels: "You can target one additional creature for each slot level above 2nd." }),
+    spell("war-chant", "War Chant", 1, range(30), "Up to three creatures of your choice add a d4 to attack rolls and saving throws.", conc),
+    spell("dread-hum", "Dread Hum", 1, range(30), "Up to three creatures must make Charisma saving throws; a creature that fails subtracts a d4.", conc),
+  ];
+  const all = new Map([...spells, ...EXTRA.map((s) => [s.id, s] as const)]);
+  const dmg = new Map([...damage, ["mend-touch", { id: "mend-touch", spell: "mend-touch", kind: "healing", parts: [{ dice: "1d8" }], addMod: true, upcast: { dice: "1d8" } }],
+    ["quick-mend", { id: "quick-mend", spell: "quick-mend", kind: "healing", parts: [{ dice: "1d4" }], addMod: true }]] as [string, SpellDamage][]);
+  const fx: Map<string, SpellEffect> = new Map([["war-chant", { id: "war-chant", spell: "war-chant", target: "creature", effects: [], dice: { die: "1d4", sign: 1, on: ["attack", "save"] }, concentration: true }],
+    ["dread-hum", { id: "dread-hum", spell: "dread-hum", target: "creature", effects: [], dice: { die: "1d4", sign: -1, on: ["attack", "save"] }, concentration: true }]] as never);
+  const priest = mon("Dusk Priest", [trait("Spellcasting", "The priest is a 5th-level spellcaster (spell save DC 13, +5 to hit with spell attacks):\n1st level (4 slots): mend touch, quick mend, war chant, dread hum\n2nd level (3 slots): stone grip")], [staff]);
+  const casting = parseCasting(priest, spellIndex(EXTRA));
+
+  it("reads healing (upcast per slot), control from the spell's words, and dice on rolls", () => {
+    const opts = castOptions(casting, undefined, all, dmg, fx);
+    const mend = opts.filter((o) => o.spell === "mend-touch");
+    expect(mend.map((o) => [o.slot, o.damage[0]!.dice])).toEqual([[1, "1d8+2"], [2, "2d8+2"]]); // DC 13 − 8 − proficiency 3 (5th level) = +2
+    expect(opts.find((o) => o.spell === "quick-mend")).toMatchObject({ kind: "heal", bonus: true });
+    const grip = opts.filter((o) => o.spell === "stone-grip")[0]!;
+    expect(grip).toMatchObject({ kind: "control", condition: "paralyzed", save: { ability: "wis", dc: 13 }, concentration: true, targets: 1 });
+    expect(opts.find((o) => o.spell === "war-chant")).toMatchObject({ kind: "buff", targets: 3 });
+    expect(opts.find((o) => o.spell === "dread-hum")).toMatchObject({ kind: "debuff", save: { ability: "cha" } });
+  });
+  it("heals a badly hurt ally, holds a dangerous hero, and keeps one concentration spell", () => {
+    const g = blankGrid(20, 20);
+    const casts = castOptions(casting, undefined, all, dmg, fx);
+    const P = (uid: string, x: number, y: number, more: Partial<Unit> = {}): Unit => ({ uid, name: uid, x, y, size: "medium", side: "monster", pc: false, hp: 30, maxHp: 30, ac: 13, speeds: { walk: 30 }, ...more });
+    const hurt = planTurn({ grid: g, me: "p", monster: priest, casts, units: [P("p", 5, 5), P("ally", 6, 5, { hp: 3, threat: 10 }), P("hero", 12, 5, { side: "party", pc: true, threat: 8 })] });
+    expect([hurt.kind, hurt.cast?.entry, hurt.cast?.targets]).toEqual(["cast", expect.stringMatching(/^Mend Touch/), ["ally"]]);
+    const hero = P("hero", 9, 5, { side: "party", pc: true, threat: 14, saves: { wis: 0 } });
+    const hold = planTurn({ grid: g, me: "p", monster: priest, casts, units: [P("p", 5, 5), hero], leniency: "off" });
+    expect(hold.cast).toMatchObject({ kind: "control", targets: ["hero"] });
+    const busy = planTurn({ grid: g, me: "p", monster: priest, casts, units: [P("p", 5, 5), hero], leniency: "off", concentrating: "Stone Grip" });
+    expect(busy.cast?.kind === "control" || busy.cast?.kind === "buff" || busy.cast?.kind === "debuff").toBe(false);
   });
 });

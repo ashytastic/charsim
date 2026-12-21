@@ -14,6 +14,7 @@ export type RollMode = "normal" | "advantage" | "disadvantage";
 /** damage: what an entry with no attack and no save deals (a spell's darts that always hit). */
 export type RollOpts = { option?: number; target?: string; targets?: string[]; damage?: DamagePart[] };
 export type CastFn = (who: Combatant, spell: string, pool?: string) => void;
+export type SupportFn = (who: Combatant, c: SpellCast, targets: string[]) => void;
 export type MonsterSpells = { casting: MonsterCasting; casts: SpellCast[] };
 type RollFn = (who: Combatant, e: StatEntry, mode: RollMode, cost: number | undefined, opts: RollOpts) => void;
 type UseFn = (who: Combatant, e: StatEntry, cost?: number) => void;
@@ -22,9 +23,9 @@ const ABIL: Record<string, string> = { str: "Str", dex: "Dex", con: "Con", int: 
 export const damageText = (parts: DamagePart[]) => parts.map((d) => `${d.dice ?? d.average} ${d.type}`).join(" + ");
 const isMulti = (e: StatEntry) => /^multiattack/i.test(e.name);
 
-export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet, spells, cast }: {
+export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet, spells, cast, support }: {
   c: Combatant; m?: Monster; others: Combatant[]; monsterOf: (c: Combatant) => Monster | undefined;
-  roll: RollFn; use: UseFn; sheet?: string; spells?: MonsterSpells; cast: CastFn;
+  roll: RollFn; use: UseFn; sheet?: string; spells?: MonsterSpells; cast: CastFn; support: SupportFn;
 }) {
   const [target, setTarget] = useState<string | undefined>();
   const [mode, setMode] = useState<RollMode>("normal");
@@ -63,7 +64,7 @@ export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet, spells, c
           </div>
           <EntryButtons who={c} m={m} entries={m.actions} mode={mode} options={options} setOption={(n, i) => setOptions({ ...options, [n]: i })}
             opts={opts} roll={roll} use={use} shown={shown} setShown={setShown} />
-          {spells && spells.casting.spells.length > 0 && <SpellButtons who={c} spells={spells} mode={mode} target={target} roll={roll} cast={cast} />}
+          {spells && spells.casting.spells.length > 0 && <SpellButtons who={c} spells={spells} mode={mode} target={target} roll={roll} cast={cast} support={support} />}
         </>)}
         {legendaryOthers.length > 0 && (
           <div className="space-y-2 border-t border-line pt-2">
@@ -90,13 +91,16 @@ export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet, spells, c
  * Its spells: what it has left per slot level or daily use, a button per damage spell it can cast now (rolled at the
  * picked target, the slot spent), and a plain "cast" for the rest (the slot spent and logged; the DM plays it out).
  */
-export function SpellButtons({ who, spells, mode, target, roll, cast }: {
-  who: Combatant; spells: MonsterSpells; mode: RollMode; target?: string; roll: RollFn; cast: CastFn;
+export function SpellButtons({ who, spells, mode, target, roll, cast, support }: {
+  who: Combatant; spells: MonsterSpells; mode: RollMode; target?: string; roll: RollFn; cast: CastFn; support: SupportFn;
 }) {
   const { casting, casts } = spells;
   const left = (key: string) => (casting.pools.find((p) => p.key === key)?.max ?? 0) - (who.castUsed?.[key] ?? 0);
   const rolled = new Set(casts.map((x) => x.spell));
   const detail = (x: SpellCast) => {
+    if (x.kind === "heal") return `heals ${damageText(x.damage)}`;
+    if (x.kind === "control") return `DC ${x.save!.dc} ${ABIL[x.save!.ability]} or ${x.condition}${x.area ? " · area" : ""}`;
+    if (x.kind === "buff" || x.kind === "debuff") return `${x.kind === "buff" ? "+" : "−"}${x.dice!.die}${x.save ? ` · DC ${x.save.dc} ${ABIL[x.save.ability]}` : ""}`;
     const dmg = damageText(x.entry.attack?.damage ?? x.entry.save?.damage ?? x.damage);
     if (x.entry.attack) return `${x.count > 1 ? `${x.count}× ` : ""}${signed(x.entry.attack.toHit)} · ${dmg}`;
     if (x.save) return `DC ${x.save.dc} ${ABIL[x.save.ability]} · ${dmg}${x.save.half ? " (half)" : ""}${x.area ? " · area" : ""}`;
@@ -109,6 +113,7 @@ export function SpellButtons({ who, spells, mode, target, roll, cast }: {
         {casts.map((x) => (
           <li key={x.entry.name}>
             <Button variant="secondary" className="px-2 py-0.5 text-xs" aria-label={`Cast ${x.entry.name} (${who.name})`} onClick={() => {
+              if (x.kind !== "damage" && !(x.kind === "control" && x.area)) { support(who, x, target ? [target] : [who.uid]); cast(who, x.entry.name, x.pool); return; }
               for (let i = 0; i < (x.area ? 1 : x.count); i++) roll(who, x.entry, mode, undefined, { target, ...(x.auto ? { damage: x.damage } : {}) });
               cast(who, x.entry.name, x.pool);
             }}>

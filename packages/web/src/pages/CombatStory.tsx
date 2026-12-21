@@ -2,7 +2,7 @@
  * The combat tracker's links out (AI DM step 5b): the battle map the fight is on, set up in one go (both sides placed
  * by engine deploy()), and the story the fight came from (a scene in the cockpit) — won resolves the scene there.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { deploy, fightsAtRange, foesStanding, pcFightsAtRange, squaresOf, type CombatState, type Derived, type Diagonals } from "@cs/engine";
@@ -10,23 +10,23 @@ import type { StoryData } from "../lib/story";
 import type { Monster } from "@cs/schema";
 import { combatToken, engineGrid, gridOf, tokensOf, type GridSpec, type MapToken } from "../components/BattleGrid";
 import type { MapRow } from "../components/MapView";
-import { BATTLE_MAPS } from "../lib/battlemaps";
+import { BATTLE_MAPS, stockMapFor } from "../lib/battlemaps";
 import { supabase, must } from "../lib/supabase";
 import { Button, Card, Select } from "../components/ui";
 
 /** The story card: where this fight belongs, and ending it (won resolves the scene in the cockpit). */
-export function FightEnd({ campaignId, story, state, busy, end, solo }: {
-  campaignId: string; story?: StoryData; state: CombatState; busy: boolean; end: (won: boolean) => void; solo?: boolean;
+export function FightEnd({ campaignId, story, state, busy, end, assisted }: {
+  campaignId: string; story?: StoryData; state: CombatState; busy: boolean; end: (won: boolean) => void; assisted?: boolean;
 }) {
   const left = foesStanding(state).length;
   const over = state.round > 0 && left === 0 && state.combatants.some((c) => c.kind === "monster");
   if (!story && !over) return null;
   return (
     <Card title={story ? `From the story: ${story.label}` : "Every foe is down"}
-      actions={story ? <Link to={`/campaign/${campaignId}/${solo ? "play" : "cockpit"}`} className="text-xs text-accent hover:underline">{solo ? "Story" : "Cockpit"} (the fight carries on)</Link> : null}>
+      actions={story ? <Link to={`/campaign/${campaignId}/${assisted ? "play" : "cockpit"}`} className="text-xs text-accent hover:underline">{assisted ? "Story" : "Cockpit"} (the fight carries on)</Link> : null}>
       <p className="text-sm" role="status">
         {over ? "Every foe is down or out of the fight." : state.round > 0 ? `${left} ${left === 1 ? "foe is" : "foes are"} still standing.` : "The fight hasn't started yet."}
-        {story ? ` Ending it here takes you back to the ${solo ? "story" : "cockpit"}.` : ""}
+        {story ? ` Ending it here takes you back to the ${assisted ? "story" : "cockpit"}.` : ""}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {story ? (
@@ -45,9 +45,11 @@ export function FightEnd({ campaignId, story, state, busy, end, solo }: {
 type Pc = { d: Derived };
 
 /** Put the fight on a battle map: a stock battlemap (new map) or one of the campaign's gridded maps, everyone placed. */
-export function BattleSetup({ campaignId, qc, maps, state, byId, party, diagonals, done }: {
+export function BattleSetup({ campaignId, qc, maps, state, byId, party, diagonals, done, auto }: {
   campaignId: string; qc: QueryClient; maps: MapRow[]; state: CombatState; byId: Map<string, Monster>; party: Map<string, Pc>; diagonals: Diagonals;
   done: (msg: string) => void;
+  /** Place everyone at once on the stock map that fits this place (assisted mode, monsters acting by themselves). */
+  auto?: { hint: string };
 }) {
   const gridded = maps.filter((m) => gridOf(m.grid));
   const [pick, setPick] = useState(gridded[0] ? `m:${gridded[0].id}` : `b:${BATTLE_MAPS[0]!.id}`);
@@ -65,9 +67,18 @@ export function BattleSetup({ campaignId, qc, maps, state, byId, party, diagonal
     staleTime: 50 * 60 * 1000,
     queryFn: async () => must(await supabase.storage.from(img!.bucket).createSignedUrl(img!.image, 3600)).signedUrl,
   });
+  // auto: the stock map that fits the place (reused if the campaign has it already), as soon as both sides are here
+  const tried = useRef(false);
+  useEffect(() => {
+    if (!auto || tried.current || !who.some((c) => c.kind === "pc") || !who.some((c) => c.kind === "monster")) return;
+    tried.current = true;
+    const stock = stockMapFor(auto.hint);
+    const have = maps.find((m) => m.image === `battlemaps/${stock.id}.webp` && gridOf(m.grid));
+    void place(have ? `m:${have.id}` : `b:${stock.id}`);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   if (!who.length) return null;
 
-  const place = async () => {
+  const place = async (pick: string) => {
     setBusy(true); setError(null);
     try {
       const existing = pick.startsWith("m:") ? gridded.find((m) => m.id === pick.slice(2)) : undefined;
@@ -114,9 +125,10 @@ export function BattleSetup({ campaignId, qc, maps, state, byId, party, diagonal
           <optgroup label="New battle map">{BATTLE_MAPS.map((b) => <option key={b.id} value={`b:${b.id}`}>{b.name}</option>)}</optgroup>
         </Select>
         <label className="flex items-center gap-1"><input type="checkbox" checked={share} onChange={(ev) => setShare(ev.target.checked)} /> Show it to the players</label>
-        <Button disabled={busy} onClick={() => void place()}>Place everyone</Button>
+        <Button disabled={busy} onClick={() => void place(pick)}>Place everyone</Button>
       </div>
       {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
+      {auto && busy && <p className="mt-1 text-sm text-muted" role="status">Putting everyone on a battle map…</p>}
       <div className="mt-3 flex h-64 items-center justify-center overflow-hidden rounded-md border border-line bg-surface sm:h-80" aria-label="Map preview">
         {preview.data
           ? <img key={preview.data} src={preview.data} alt={`Preview of ${shown?.name ?? stockShown?.name ?? "the map"}`} className="h-full w-full object-contain" />

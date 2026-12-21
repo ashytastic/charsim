@@ -66,4 +66,4 @@ storage); GitHub Pages with a 404.html redirect for deep links; a scheduled keep
 8. Random characters with life stories
 9. Assistant game master: battle grid, movement rules, monster turns, fate, story flow, map links, narration
 10. Story flows for more adventures; smarter monsters (formations, spells, learning from the game master's choices)
-11. Players-only (solo) mode, first pass: the app tells the story and runs the monsters; being tested
+11. Assisted mode: several players with the AI DM; it tells the story, places fights on a battle map and runs the monsters (legendary actions, healing, control and support spells); being tested

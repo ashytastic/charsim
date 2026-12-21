@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Monster, StatEntry } from "@cs/schema";
-import { areaOf, attackMode, describeTactics, fightsAtRange, hitChance, learnFromDismiss, learnTactics, planTurn, saveChance, tacticsFor, type Unit } from "./ai.ts";
+import { areaOf, attackMode, describeTactics, fightsAtRange, hitChance, learnFromDismiss, learnTactics, legendaryUse, planLegendary, planTurn, saveChance, tacticsFor, type Unit } from "./ai.ts";
 import { blankGrid, distanceFt } from "./grid.ts";
 
 // Invented creatures (app/ is public: no book text here).
@@ -174,5 +174,32 @@ describe("dismissals and per-kind weights", () => {
   it("a monster plays by the campaign's weights plus its own kind's", () => {
     expect(tacticsFor({ focus: 1, risk: -1 }, { focus: 0.5, risk: 1 })).toEqual({ focus: 1.5 });
     expect(tacticsFor(undefined, { area: 2 })).toEqual({ area: 2 });
+  });
+});
+
+describe("legendary actions", () => {
+  const wyrm = mon("Wyrm", [melee("Bite", 9, 17, "2d10+6", 10), melee("Tail", 9, 15, "2d8+6", 15)], {
+    legendary: { count: 3, text: "", actions: [
+      { name: "Sense", text: "The wyrm makes a Wisdom (Perception) check." } as StatEntry,
+      { name: "Tail Attack", text: "The wyrm makes a tail attack." } as StatEntry,
+      { name: "Sweep", text: "The wyrm beats its wings. Each creature within 10 feet of it must succeed on a DC 17 Dexterity saving throw or take 13 (2d6 + 6) bludgeoning damage.",
+        usage: { cost: 2 }, save: { ability: "dex", dc: 17, damage: [{ average: 13, dice: "2d6+6", type: "bludgeoning" }], half: false } } as unknown as StatEntry,
+    ] },
+  });
+  it("finds the action a legendary action names", () => {
+    expect(legendaryUse(wyrm, wyrm.legendary!.actions[1]!)?.name).toBe("Tail");
+    expect(legendaryUse(wyrm, wyrm.legendary!.actions[0]!)).toBeUndefined();
+  });
+  it("swings its tail at a hero in reach, without moving", () => {
+    const units = [M("w", 5, 5), U("hero", 5, 8)]; // 15 ft away: only the tail reaches
+    const c = planLegendary({ grid: g, units, me: "w", monster: wyrm, left: 3 })!;
+    expect(c.legendary).toBe("Tail Attack");
+    expect(c.attacks.map((a) => [a.entry, a.target])).toEqual([["Tail", "hero"]]);
+  });
+  it("spends two actions on a sweep when it catches several heroes, and nothing when no one is near", () => {
+    const crowd = [M("w", 5, 5), U("a", 4, 5), U("b", 6, 5), U("c", 5, 4), U("d", 5, 6)];
+    expect(planLegendary({ grid: g, units: crowd, me: "w", monster: wyrm, left: 3 })!.legendary).toBe("Sweep");
+    expect(planLegendary({ grid: g, units: crowd, me: "w", monster: wyrm, left: 1 })!.legendary).toBe("Tail Attack");
+    expect(planLegendary({ grid: g, units: [M("w", 5, 5), U("far", 15, 15)], me: "w", monster: wyrm, left: 3 })).toBeUndefined();
   });
 });

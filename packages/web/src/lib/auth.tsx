@@ -52,3 +52,18 @@ export function useMyCampaigns() {
     },
   });
 }
+
+/**
+ * Runs the campaign's table (story, fights, fate): an admin, its DM, or in assisted mode (the AI DM) any of its players.
+ * Undefined while loading.
+ */
+export function useRunsTable(campaignId: string): boolean | undefined {
+  const profile = useProfile();
+  const mine = useMyCampaigns();
+  if (profile.isLoading || mine.isLoading) return undefined;
+  if (profile.data?.is_admin) return true;
+  const m = mine.data?.find((x) => x.campaign.id === campaignId);
+  if (!m) return false;
+  const st = (m.campaign.settings ?? {}) as { assisted?: unknown; solo?: unknown };
+  return m.role === "dm" || st.assisted === true || st.solo === true;
+}

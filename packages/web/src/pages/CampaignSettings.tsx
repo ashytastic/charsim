@@ -79,10 +79,10 @@ export default function CampaignSettings() {
         </Select>
         <p className="mt-1 text-xs text-muted">Its keyed encounters and random tables appear in the encounter generator, and its maps on the Maps page.</p>
         <label className="mt-3 flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={cur.solo} disabled={!cur.adventure} onChange={(ev) => set({ solo: ev.target.checked })} />
+          <input type="checkbox" className="mt-1" checked={cur.assisted} disabled={!cur.adventure} onChange={(ev) => set({ assisted: ev.target.checked })} />
           <span>
-            <span className="font-medium">Play without a DM</span>
-            <span className="block text-xs text-muted">The Play page tells the adventure's story and offers what you can do next; in combat, monsters take their turns by themselves. Make your own character in this campaign: hits land on it whether its sheet is open or not.{!cur.adventure ? " Pick an adventure first." : ""}</span>
+            <span className="font-medium">Assisted mode: play with the AI DM</span>
+            <span className="block text-xs text-muted">Every player gets the Play page: it tells the adventure's story and offers what you can do next. Fights go on a battle map by themselves and monsters take their turns by themselves. Each player makes their own character in this campaign; hits land on it whether its sheet is open or not.{!cur.adventure ? " Pick an adventure first." : ""}</span>
           </span>
         </label>
       </Card>
@@ -99,7 +99,14 @@ export default function CampaignSettings() {
             <option value="gentle">Gentle: leave downed characters alone, spread damage instead of dropping someone, flee when beaten</option>
             <option value="kind">Kind: also hold back breath weapons and other big abilities while the party struggles</option>
           </Select>
-          <p className="mt-1 text-xs text-muted">How the combat tracker's monster suggestions treat the party. You approve every suggestion.</p>
+          <p className="mt-1 text-xs text-muted">How the combat tracker's monster suggestions treat the party.</p>
+          <label className="mt-2 flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={cur.autoMonsters || cur.assisted} disabled={cur.assisted} onChange={(ev) => set({ autoMonsters: ev.target.checked })} />
+            <span>
+              <span className="font-medium">Monsters act by themselves</span>
+              <span className="block text-xs text-muted">On a battle map, a monster's suggested turn is done at once: it moves, rolls, its rolls go to their targets, and the turn passes. Off, you approve every suggestion.{cur.assisted ? " Always on in Assisted mode." : ""}</span>
+            </span>
+          </label>
         </div>
         <div className="mt-3" aria-label="What the monster AI learned">
           <p className="text-sm font-medium">What the monster AI learned from you</p>

@@ -1,5 +1,5 @@
 /**
- * What the cockpit (DM) and the Play page (solo, no DM) both do with the story: take a proposal, and start the fight
+ * What the cockpit (DM) and the Play page (assisted mode, the AI DM) both do with the story: take a proposal, and start the fight
  * of a keyed area as an encounter that remembers the scene it came from.
  */
 import type { QueryClient } from "@tanstack/react-query";
@@ -9,7 +9,7 @@ import { supabase } from "./supabase";
 import type { Json } from "./database.types";
 
 /** Take a proposal: the flow moves on, and a note for the people at the table when something needs doing by hand. */
-export function takeProposal(flow: AdventureFlow, cur: FlowProgress, x: Proposal, solo = false): { progress: FlowProgress; note?: string } {
+export function takeProposal(flow: AdventureFlow, cur: FlowProgress, x: Proposal, assisted = false): { progress: FlowProgress; note?: string } {
   let n = learn(cur, x, true);
   let note: string | undefined;
   const a = x.act;
@@ -22,8 +22,8 @@ export function takeProposal(flow: AdventureFlow, cur: FlowProgress, x: Proposal
   else if (a.do === "chapter") n = startChapter(flow, n, a.chapter);
   else if (a.do === "level") {
     n = { ...n, log: [...n.log, { at: new Date().toISOString(), text: `Level ${a.level}: the party levels up` }] };
-    note = solo ? `Level up to ${a.level} on your character sheet.` : `Tell the players they can level up to ${a.level} on their sheets.`;
-  } else if (a.do === "beat") note = solo ? "Open the Fate page to bring the fallen character back now." : "Open the Fate page and bring the fallen character back at this beat.";
+    note = assisted ? `Level up to ${a.level} on your character sheet.` : `Tell the players they can level up to ${a.level} on their sheets.`;
+  } else if (a.do === "beat") note = assisted ? "Open the Fate page to bring the fallen character back now." : "Open the Fate page and bring the fallen character back at this beat.";
   return { progress: n, ...(note ? { note } : {}) };
 }
 

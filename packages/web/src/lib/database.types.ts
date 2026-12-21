@@ -345,7 +345,10 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "campaign_enemies":
+            "apply_character_play":
+{ Args: { "p_character": string; "p_expected": string; "p_play": Json }; Returns: boolean
+                           },
+"campaign_enemies":
 { Args: { "p_campaign": string }; Returns: {
               "down": boolean,"effects": Json,"encounter_id": string,"encounter_name": string,"name": string,"uid": string
             }[]

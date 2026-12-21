@@ -1,7 +1,7 @@
 /**
  * Hits and heals land even when nobody has the character's sheet open. A pending character_hp_events row is the
  * character's own sheet's to take (it shows the player a toast); when no sheet has taken it after a few seconds, the
- * DM's open tracker (or the solo Play page) claims it the same way, by deleting it (one place applies it, once), and
+ * DM's open tracker (or the Play page (assisted mode)) claims it the same way, by deleting it (one place applies it, once), and
  * applies it to the stored character with the sheet's own rules (engine applyHpToCharacter): the AC or a save,
  * resistances, temporary hit points, Wild Shape, death saves, concentration. Saves are rolled digitally then.
  */
@@ -30,9 +30,16 @@ async function applyStored(row: Pending, content: Content, monsters: Map<string,
       .map((r) => ({ ...(r.effect as unknown as ActiveEffect), uid: r.id, from: r.from_name, remoteId: r.id }));
     const form = data.play.form ? monsters.get(data.play.form.monster) : undefined;
     const r = applyHpToCharacter(data, ev, { content, rng: cryptoRng, remote, ...(form ? { formMonster: form } : {}) });
-    const saved = await supabase.from("characters").update({ data: r.data as unknown as NonNullable<Json> }).eq("id", row.character_id).eq("updated_at", ch.updated_at).select("id");
-    if (saved.error) throw new Error(saved.error.message);
-    if (!saved.data.length) continue; // changed meanwhile: read it again
+    // only the play state changes (another player's tracker may apply it in assisted mode)
+    const rpc = await supabase.rpc("apply_character_play", { p_character: row.character_id, p_play: r.data.play as unknown as Json, p_expected: ch.updated_at });
+    let ok: boolean, err = rpc.error?.message;
+    if (rpc.error?.code === "PGRST202") {
+      // the database doesn't have the function yet: the whole character, as the DM or owner may
+      const u = await supabase.from("characters").update({ data: r.data as unknown as NonNullable<Json> }).eq("id", row.character_id).eq("updated_at", ch.updated_at).select("id");
+      err = u.error?.message; ok = !!u.data?.length;
+    } else ok = !!rpc.data;
+    if (err) throw new Error(err);
+    if (!ok) continue; // changed meanwhile: read it again
     // concentration lost: its buffs on party members go (the sheet also tidies this up whenever it opens)
     if (r.ended.length) await supabase.from("character_effects").delete().eq("from_character_id", row.character_id).in("effect->>castUid", r.ended.map((c) => c.uid));
     return { character: row.character_id, name: ch.name, what: `${ev.spell} from ${row.from_name}`, lines: r.lines, ended: r.ended };

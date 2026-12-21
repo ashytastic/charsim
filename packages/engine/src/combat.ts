@@ -34,6 +34,11 @@ export type Combatant = {
   castUsed?: Record<string, number>;
   /** Spells and effects players put on it (combat_events), ended by their caster. */
   effects?: CombatEffect[];
+  /**
+   * The spell it concentrates on (a monster's own control or buff spell): who it holds and with what. It ends when the
+   * monster drops to 0 or fails a Constitution save after damage (PHB p. 203); the tracker then frees its targets.
+   */
+  concentration?: { name: string; castUid: string; targets: string[]; condition?: string };
   note?: string;
   /** Hidden from the order (fled, dead, not yet arrived) but kept. */
   out?: boolean;
@@ -149,7 +154,20 @@ export function previousTurn(state: CombatState): CombatState {
 /** Damage to a monster: temporary hit points first, never below 0 (PHB p. 197-198). */
 export function damageCombatant(c: Combatant, n: number): Combatant {
   const fromTemp = Math.min(c.temp ?? 0, n);
-  return { ...c, temp: (c.temp ?? 0) - fromTemp || undefined, hp: Math.max(0, (c.hp ?? 0) - (n - fromTemp)) };
+  const hp = Math.max(0, (c.hp ?? 0) - (n - fromTemp));
+  const next: Combatant = { ...c, temp: (c.temp ?? 0) - fromTemp || undefined, hp };
+  if (hp <= 0 && next.concentration && c.hp !== undefined) delete next.concentration;
+  return next;
+}
+/** Damage on a concentrating monster: a Constitution save, DC 10 or half the damage (PHB p. 203). */
+export function concentrationCheck(c: Combatant, m: Monster | undefined, damage: number, rng: Rng): { c: Combatant; line?: string } {
+  if (!c.concentration || damage <= 0) return { c };
+  const bonus = m ? (m.saves.con ?? mod(m.abilities.con)) : 0;
+  const dc = Math.max(10, Math.floor(damage / 2));
+  const d20 = rollDice("d20", rng), extra = effectDice(c, "save", rng), total = d20 + bonus + extra.total;
+  if (total >= dc) return { c, line: `${c.name} keeps concentrating on ${c.concentration.name} (Constitution save ${total} vs DC ${dc})` };
+  const { concentration, ...rest } = c;
+  return { c: rest, line: `${c.name} loses concentration on ${concentration.name} (Constitution save ${total} vs DC ${dc})` };
 }
 export function healCombatant(c: Combatant, n: number): Combatant {
   return { ...c, hp: Math.min(c.maxHp ?? Infinity, (c.hp ?? 0) + n) };
@@ -214,8 +232,12 @@ export type CombatHpEvent = {
   attack?: { total: number; crit: boolean };
   /** Spells and magic weapons: "nonmagical attacks" resistances don't apply. */
   magical?: boolean;
+  /** A condition it imposes on a failed save (or a hit): a monster's control spell. */
+  condition?: string;
 };
-export type CombatEvent = CombatHpEvent | { kind: "effect"; effect: CombatEffect } | { kind: "effect-end"; castUid: string };
+export type CombatEvent = CombatHpEvent | { kind: "effect"; effect: CombatEffect } | { kind: "effect-end"; castUid: string }
+  /** A player ends their character's turn from a page that follows the fight (assisted mode). */
+  | { kind: "end-turn" };
 
 const ABILITY_LONG: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 /** Rolled d20 bonus dice from effects (Bless +1d4, Bane −1d4) on this kind of roll. */
@@ -261,9 +283,13 @@ export function applyHpEvent(c: Combatant, m: Monster | undefined, ev: CombatHpE
     notes.push(`${ABILITY_LONG[ev.save.ability]} save ${total} (d20 ${d20}${bonus ? ` ${bonus < 0 ? "−" : "+"} ${Math.abs(bonus)}` : ""}${extra.text}) vs DC ${ev.save.dc}: ${made ? "made" : "failed"}`);
     if (!made && c.resist && c.resist.used < c.resist.max) notes.push(`Legendary Resistance can turn it into a success (${c.resist.max - c.resist.used} left)`);
     if (made) {
-      if (!ev.save.half) return { c, lines: [`${who}: ${notes.join("; ")}, no damage`] };
+      if (!ev.save.half) return { c, lines: [`${who}: ${notes.join("; ")}, no ${ev.condition ? ev.condition : "damage"}`] };
       factor = 0.5;
     }
+  }
+  if (ev.condition && !ev.parts.some((p) => p.amount > 0)) {
+    const next = c.conditions.includes(ev.condition) ? c : { ...c, conditions: [...c.conditions, ev.condition] };
+    return { c: next, lines: [`${who}${notes.length ? `: ${notes.join("; ")}` : ""} · ${ev.condition}`] };
   }
   let total = 0;
   const parts: string[] = [];
@@ -274,8 +300,12 @@ export function applyHpEvent(c: Combatant, m: Monster | undefined, ev: CombatHpE
     total += n;
     parts.push(`${n}${p.type ? ` ${p.type}` : ""}${def ? ` (${def})` : ""}`);
   }
-  const next = damageCombatant(c, total);
-  return { c: next, lines: [`${who}${notes.length ? `: ${notes.join("; ")}` : ""} · ${parts.join(" + ")} damage · ${next.hp}/${next.maxHp} HP${next.hp === 0 ? " (down)" : ""}`] };
+  let next = damageCombatant(c, total);
+  const lines = [`${who}${notes.length ? `: ${notes.join("; ")}` : ""} · ${parts.join(" + ")} damage · ${next.hp}/${next.maxHp} HP${next.hp === 0 ? " (down)" : ""}`];
+  if (ev.condition && !next.conditions.includes(ev.condition)) next = { ...next, conditions: [...next.conditions, ev.condition] };
+  if (next.hp === 0 && c.concentration) lines.push(`${c.name} loses concentration on ${c.concentration.name}`);
+  else { const k = concentrationCheck(next, m, total, rng); next = k.c; if (k.line) lines.push(k.line); }
+  return { c: next, lines };
 }
 
 /** Apply any combat event to a combat: damage/healing (needs the monster), an effect starting or ending. */
@@ -287,6 +317,7 @@ export function applyCombatEvent(state: CombatState, target: string, ev: CombatE
     return logged({ ...state, combatants: state.combatants.map((c) => (c.effects?.some((e) => e.castUid === ev.castUid) ? { ...c, effects: c.effects.filter((e) => e.castUid !== ev.castUid) } : c)) },
       [`${name} ends on ${ended.map((c) => c.name).join(", ")}`]);
   }
+  if (ev.kind === "end-turn") return state.active === target && state.round ? nextTurn(state, rng) : state;
   const c = state.combatants.find((x) => x.uid === target);
   if (!c) return logged(state, [`${ev.kind === "effect" ? ev.effect.name : ev.spell} from ${from}: its target has left the fight`]);
   if (ev.kind === "effect") {

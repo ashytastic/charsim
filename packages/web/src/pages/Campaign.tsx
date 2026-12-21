@@ -57,11 +57,14 @@ export default function Campaign() {
         <h1 className="text-2xl font-semibold">{membership.campaign.name}</h1>
         <Badge tone={isDm ? "red" : "stone"}>{isDm ? "You are the DM" : "Player"}</Badge>
         <span className="ml-auto flex gap-4 text-sm">
+          {normalizeSettings(membership.campaign.settings).assisted && <>
+            <Link to={`/campaign/${id}/play`} className="font-semibold text-accent hover:underline">Play</Link>
+            {!isDm && !profile.data?.is_admin && <Link to={`/campaign/${id}/fate`} className="text-accent hover:underline">Fate</Link>}
+          </>}
           <Link to={`/campaign/${id}/maps`} className="text-accent hover:underline">Maps</Link>
         {(isDm || profile.data?.is_admin) && (
           <>
             <Link to={`/campaign/${id}/encounters`} className="text-accent hover:underline">Encounters</Link>
-            {normalizeSettings(membership.campaign.settings).solo && <Link to={`/campaign/${id}/play`} className="font-semibold text-accent hover:underline">Play</Link>}
             <Link to={`/campaign/${id}/cockpit`} className="text-accent hover:underline">Cockpit</Link>
             <Link to={`/campaign/${id}/fate`} className="text-accent hover:underline">Fate</Link>
             <Link to={`/campaign/${id}/homebrew`} className="text-accent hover:underline">Homebrew items</Link>

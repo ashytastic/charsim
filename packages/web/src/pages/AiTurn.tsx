@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { DISMISS_REASONS, fightsAtRange, LEARN_RATE, learnFromDismiss, learnTactics, monsterSaves, type DismissReason, normalizeSettings, pcFightsAtRange, planTurn, type Combatant, type CombatState, type Derived, type Diagonals, type Leniency, type Tactics, type TurnChoice, type TurnPlan, type Unit } from "@cs/engine";
+import { DISMISS_REASONS, fightsAtRange, LEARN_RATE, learnFromDismiss, learnTactics, monsterSaves, type DismissReason, normalizeSettings, pcFightsAtRange, planTurn, type Combatant, type CombatState, type SpellCast, type Derived, type Diagonals, type Leniency, type Tactics, type TurnChoice, type TurnPlan, type Unit } from "@cs/engine";
 import type { Ability, Monster, StatEntry } from "@cs/schema";
 import { engineGrid, gridOf, tokensOf, type MapToken } from "../components/BattleGrid";
 import type { MapRow } from "../components/MapView";
@@ -89,10 +89,12 @@ export async function teachTactics(qc: QueryClient, campaignId: string, monsterI
   await qc.invalidateQueries({ queryKey: ["campaign", campaignId] });
 }
 
-export function AiTurn({ campaignId, qc, map, state, active, monster, byId, party, diagonals, leniency, tactics, spells, cast, roll, log, auto, onDone }: {
+export function AiTurn({ campaignId, qc, map, state, active, monster, byId, party, diagonals, leniency, tactics, spells, cast, support, roll, log, auto, onDone }: {
   campaignId: string; qc: QueryClient; map: MapRow | undefined; state: CombatState; active: Combatant; monster: Monster;
   byId: Map<string, Monster>; party: Map<string, Pc>; diagonals: Diagonals; leniency: Leniency; tactics?: Tactics;
   spells?: MonsterSpells; cast: CastFn;
+  /** A spell that heals, holds or blesses: cast on its targets (the tracker plays it out and spends it). */
+  support: (who: Combatant, c: SpellCast, targets: string[]) => void;
   /** Solo mode: do the plan at once, then onDone (the tracker moves on to the next turn). */
   auto?: boolean; onDone?: () => void;
   roll: (c: Combatant, e: StatEntry, mode: RollMode, cost: number | undefined, opts: RollOpts) => void;
@@ -111,13 +113,13 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
     if (!map || !token) return;
     try {
       const g = gridOf(map.grid)!;
-      setPlan(planTurn({ grid: engineGrid(g, diagonals), units: unitsOf(map, state, byId, party), me: active.uid, monster, spent: active.spent, moved: token.moved ?? 0, leniency, tactics, casts: spells?.casts }));
+      setPlan(planTurn({ grid: engineGrid(g, diagonals), units: unitsOf(map, state, byId, party), me: active.uid, monster, spent: active.spent, moved: token.moved ?? 0, leniency, tactics, casts: spells?.casts, ...(active.concentration ? { concentrating: active.concentration.name } : {}) }));
       setError(null);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   // plan once when the turn starts (the panel is keyed by the active creature)
   useEffect(think, [!!map, !!token]); // eslint-disable-line react-hooks/exhaustive-deps
-  // solo: act on the plan once it's there (doIt is set below, after the early returns)
+  // assisted: act on the plan once it's there (doIt is set below, after the early returns)
   const doItRef = useRef<((p: TurnChoice) => Promise<void>) | null>(null);
   const acted = useRef(false);
   useEffect(() => {
@@ -155,6 +157,10 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
     if (pick.area) {
       const e = entryOf(pick.area.entry);
       if (e) roll(active, e, "normal", undefined, { targets: [...pick.area.targets, ...pick.area.allies] });
+    }
+    for (const pc of [pick.cast, pick.bonus]) {
+      const c = pc ? castOf(pc.entry) : undefined;
+      if (pc && c) support(active, c, pc.targets);
     }
     // a spell spends its slot or daily use once, however many darts or rays
     for (const name of new Set([...pick.attacks.map((a) => a.entry), ...(pick.area ? [pick.area.entry] : [])])) {

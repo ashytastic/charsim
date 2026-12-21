@@ -155,4 +155,14 @@ describe("combat tracker", () => {
     s = applyCombatEvent(s, "gone", { kind: "healing", spell: "Cure Wounds", parts: [{ amount: 1 }] }, ms, () => 0.5);
     expect(s.log!.at(-1)).toMatch(/has left the fight/);
   });
+  it("a player ends their own turn, and only while it is theirs", () => {
+    let s = addCharacter(addCharacter(newCombat(), { id: "a", name: "Ana", dex: 0, init: 15 }), { id: "b", name: "Bo", dex: 0, init: 10 });
+    s = nextTurn(s, () => 0.5);
+    const [ana, bo] = combatOrder(s);
+    expect(s.active).toBe(ana!.uid);
+    const ms = new Map();
+    expect(applyCombatEvent(s, bo!.uid, { kind: "end-turn" }, ms, () => 0.5)).toBe(s);
+    s = applyCombatEvent(s, ana!.uid, { kind: "end-turn" }, ms, () => 0.5);
+    expect(s.active).toBe(bo!.uid);
+  });
 });

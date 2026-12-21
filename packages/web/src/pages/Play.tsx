@@ -1,5 +1,5 @@
 /**
- * Solo mode's story screen (campaign setting "Play without a DM"): the cockpit seen from the players' side. The scene's
+ * Assisted mode's story screen (campaign setting "Assisted mode", the AI DM): the cockpit seen from the players' side. The scene's
  * read-aloud text with narration, the fights in it, and "What do you do?": the flow's proposals as choices. Taking one
  * moves the story on like the DM taking it in the cockpit; a fight opens the combat tracker, where monsters act by
  * themselves. The book's DM notes stay folded away (they can spoil).
@@ -19,6 +19,7 @@ import { useFate } from "./Fate";
 import { outcomeOf, storyOf } from "../lib/story";
 import { createAreaFight, takeProposal, type AdventureArea } from "../lib/storyActions";
 import { ReadAloud } from "./Cockpit";
+import { FlowMapCard } from "../components/FlowMap";
 
 /** A proposal as something the party does. */
 export function choiceText(x: Proposal): string {
@@ -51,12 +52,12 @@ export default function Play() {
   const flow = flows.data?.find((f) => f.id === settings.adventure);
   const prog = useFlow(id, flow);
   const fate = useFate(id, settings.leniency);
-  // solo: hits and heals (fate, traps) land on the characters even with their sheets closed
+  // assisted: hits and heals (fate, traps) land on the characters even with their sheets closed
   const { content } = useCampaignContent(campaign.data);
-  const monsters = useMonsters(settings.solo);
+  const monsters = useMonsters(settings.assisted);
   const byId = useMemo(() => new Map((monsters.data ?? []).map((m) => [m.id, m])), [monsters.data]);
   const [landed, setLanded] = useState<string | null>(null);
-  useHpFallback(id, { enabled: settings.solo, content, monsters: byId, onApplied: (a) => setLanded(`${a.name}: ${a.what}. ${a.lines.map((l) => l.label + (l.detail ? ` (${l.detail})` : "")).join("; ")}`), onError: setLanded });
+  useHpFallback(id, { enabled: settings.assisted, content, monsters: byId, onApplied: (a) => setLanded(`${a.name}: ${a.what}. ${a.lines.map((l) => l.label + (l.detail ? ` (${l.detail})` : "")).join("; ")}`), onError: setLanded });
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,7 +68,8 @@ export default function Play() {
 
   if (campaign.isLoading || profile.isLoading || mine.isLoading || characters.isLoading) return <Spinner />;
   if (!campaign.data) return <ErrorText error={campaign.error ?? "Campaign not found"} />;
-  const canRun = !!profile.data?.is_admin || mine.data?.find((m) => m.campaign.id === id)?.role === "dm";
+  // assisted mode: every player plays the story from here
+  const canRun = !!profile.data?.is_admin || mine.data?.find((m) => m.campaign.id === id)?.role === "dm" || (!!mine.data?.some((m) => m.campaign.id === id) && settings.assisted);
   const header = (
     <div className="flex flex-wrap items-center gap-2">
       <h1 className="text-2xl font-semibold">Play</h1>
@@ -75,9 +77,9 @@ export default function Play() {
     </div>
   );
   if (!canRun) return <div className="space-y-4">{header}<Card><p className="text-sm">The person who runs this campaign plays it from here.</p></Card></div>;
-  if (!settings.adventure || !settings.solo) return <div className="space-y-4">{header}<Card><p className="text-sm">Turn on “Play without a DM” and pick an adventure in <Link className="text-accent hover:underline" to={`/campaign/${id}/settings`}>Campaign settings</Link> to play here.</p></Card></div>;
+  if (!settings.adventure || !settings.assisted) return <div className="space-y-4">{header}<Card><p className="text-sm">Turn on “Assisted mode” and pick an adventure in <Link className="text-accent hover:underline" to={`/campaign/${id}/settings`}>Campaign settings</Link> to play here.</p></Card></div>;
   if (flows.isLoading || adventures.isLoading || prog.isLoading || fate.isLoading) return <Spinner />;
-  if (!flow) return <div className="space-y-4">{header}<Card><p className="text-sm">This adventure's story isn't ready for solo play yet.</p></Card></div>;
+  if (!flow) return <div className="space-y-4">{header}<Card><p className="text-sm">This adventure's story isn't ready for assisted mode yet.</p></Card></div>;
   if (!prog.data) return <ErrorText error={prog.error ?? "Couldn't load the campaign's progress"} />;
 
   const p = prog.data;
@@ -115,7 +117,7 @@ export default function Play() {
       {error && <ErrorText error={error} />}
       {note && <p className="rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-sm" role="status">{note}</p>}
       {landed && <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm">{landed}</p>}
-      {party.length === 0 && <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm">You have no finished character in this campaign yet: <Link className="text-accent hover:underline" to={`/campaign/${id}`}>make one</Link> first.</p>}
+      {!party.some((c) => c.owner_id === profile.data?.id) && <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm">You have no finished character in this campaign yet: <Link className="text-accent hover:underline" to={`/campaign/${id}`}>make one</Link> first.</p>}
 
       <Card title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${isAreaKey(sc.key) ? `${sc.key}. ` : ""}${sc.name}` : ""}` : ch.name}
         actions={<span className="text-xs text-subtle">{ch.name}</span>}>
@@ -203,6 +205,11 @@ export default function Play() {
           </ol>
         )}
       </Card>
+
+      {adventure && (loc?.map || flow.region) && (
+        <FlowMapCard flow={flow} book={adventure.source.book.toLowerCase()} p={p} loc={loc} busy={busy} mapNames={Object.fromEntries(adventure.maps.map((m) => [m.id, m.name]))}
+          goScene={(l, k) => void run(() => prog.save((cur) => goTo(flow, cur, l, k)))} goLocation={(l) => void run(() => prog.save((cur) => goTo(flow, cur, l)))} />
+      )}
     </div>
   );
 }

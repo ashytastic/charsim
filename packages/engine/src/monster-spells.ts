@@ -10,7 +10,7 @@
  * have no level and cast them as level 1. Only actions that take effect at once (no concentration, no bonus actions)
  * are planned; the rest are listed for the DM.
  */
-import type { Ability, Monster, Spell, SpellDamage, StatEntry } from "@cs/schema";
+import type { SpellEffect, Ability, Monster, Spell, SpellDamage, StatEntry } from "@cs/schema";
 import type { DamagePart } from "./combat.ts";
 
 export type CastPool = { key: string; label: string; max: number };
@@ -24,9 +24,24 @@ export type MonsterSpell = {
   dc?: number; toHit?: number; casterLevel: number;
 };
 export type MonsterCasting = { spells: MonsterSpell[]; pools: CastPool[] };
-/** A damage spell it can cast now, as an entry: `pool` is what casting it spends (none for at-will). */
+/**
+ * A spell it can cast now, as an entry: `pool` is what casting it spends (none for at-will). Damage spells roll like
+ * its attacks; the others: healing its allies, a condition on a failed save (control), or a die on rolls (Bless-like
+ * buffs on allies, Bane-like debuffs on enemies).
+ */
 export type SpellCast = {
+  kind: "damage" | "heal" | "control" | "buff" | "debuff";
   entry: StatEntry; spell: string; pool?: string; slot: number;
+  /** Cast as a bonus action (then only a cantrip as its action: PHB p. 202). */
+  bonus?: boolean;
+  /** Lasts while it concentrates: one such spell at a time. */
+  concentration?: boolean;
+  /** Control: the condition a failed save imposes. */
+  condition?: string;
+  /** How many creatures it can pick (up to three for Bless-like spells, more when upcast); area spells take everyone in it. */
+  targets?: number;
+  /** Buff or debuff: the die added to (1) or taken from (−1) rolls. */
+  dice?: { die: string; sign: 1 | -1; on: ("attack" | "save" | "check" | "initiative")[] };
   area: boolean; count: number; avg: number;
   /** Single-target saving throw spells (Sacred Flame), and auto-hitting darts (Magic Missile): no attack roll. */
   save?: { ability: Ability; dc: number; half: boolean };
@@ -151,50 +166,130 @@ function areaWords(s: Spell): string | undefined {
   return undefined;
 }
 
+/** Conditions a spell can impose, worst first: when it names several ("falls prone, becoming incapacitated"), the worst counts. */
+const CONDITIONS = ["stunned", "paralyzed", "incapacitated", "restrained", "blinded", "frightened", "charmed", "poisoned", "prone", "deafened"];
 /**
- * The damage spells it can cast right now (a pool left, or at will), as entries. `used` counts what it cast per pool.
+ * The condition a failed save imposes, read from the spell's text near its saving throw ("must succeed on a Wisdom
+ * saving throw or be paralyzed", "or drop whatever it is holding and become frightened"). Spells that only affect a
+ * kind of creature the party isn't (beasts, undead) don't count.
  */
-export function castOptions(c: MonsterCasting, used: Record<string, number> | undefined, spells: Map<string, Spell>, damage: Map<string, SpellDamage>): SpellCast[] {
+export function controlOf(text: string): { ability: Ability; condition: string } | undefined {
+  const save = /(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throw/i.exec(text);
+  if (!save) return undefined;
+  if (/\b(?:a|one|choose a) (?:beast|plant|undead)\b|\bwilling creature/i.test(text.slice(0, 250)) || /advantage on all saving throws|\bsummon/i.test(text)) return undefined;
+  const near = text.slice(Math.max(0, save.index - 60), save.index + 280);
+  const found = CONDITIONS.filter((c) => new RegExp(`(?<!can't be |immune to |isn't |not |suppress(?:es)? |already |advantage on )\\b${c}\\b`, "i").test(near));
+  if (!found.length || /\b(suppress|can't be (?:charmed|frightened))/i.test(near)) return undefined;
+  return { ability: save[1]!.slice(0, 3).toLowerCase() as Ability, condition: found[0]! };
+}
+/** "up to three creatures" → 3 (one more per slot level above when the text says so). */
+function targetCount(s: Spell, slot: number): number {
+  const m = /up to (\w+) creatures/i.exec(s.text);
+  const n = m ? WORD_N[m[1]!.toLowerCase()] ?? (Number(m[1]) || 1) : 1;
+  const more = s.higherLevels && /one additional creature for each slot level above/i.test(s.higherLevels) && slot > s.level ? slot - s.level : 0;
+  return n + more;
+}
+const ACTION_UNITS = ["action", "bonus-action"];
+
+/**
+ * The spells it can cast right now (a pool left, or at will), as entries. `used` counts what it cast per pool. A
+ * leveled spell comes once per slot level it can still pay for when it gets stronger upcast (more dice, more
+ * creatures), else once with its cheapest slot.
+ */
+export function castOptions(c: MonsterCasting, used: Record<string, number> | undefined, spells: Map<string, Spell>, damage: Map<string, SpellDamage>, effects?: Map<string, SpellEffect>): SpellCast[] {
   const out: SpellCast[] = [];
   const left = (key: string) => (c.pools.find((p) => p.key === key)?.max ?? 0) - (used?.[key] ?? 0);
   for (const ms of c.spells) {
-    const s = ms.spell ? spells.get(ms.spell) : undefined, d = ms.spell ? damage.get(ms.spell) : undefined;
-    if (!s || !d || d.kind !== "damage" || s.castingTime.unit !== "action" || s.duration.kind !== "instantaneous" || s.duration.concentration) continue;
-    const pool = ms.pools.find((k) => left(k) > 0);
-    if (ms.pools.length && !pool) continue;
-    const slot = pool?.startsWith("slot:") ? +pool.slice(5) : 0;
-    const tier = s.level === 0 ? 1 + (ms.casterLevel >= 5 ? 1 : 0) + (ms.casterLevel >= 11 ? 1 : 0) + (ms.casterLevel >= 17 ? 1 : 0) : 1;
-    const count = (d.count ?? 1) * (d.count && s.level === 0 ? tier : 1);
-    const parts = d.parts.map((p) => {
-      const dice = s.level === 0 && !d.count ? scaleDice(p.dice, tier) : p.dice;
-      return { average: averageOf(dice), dice: dice.replace(/\s+/g, ""), type: p.type ?? "force" };
-    });
-    const avg = parts.reduce((t, p) => t + p.average, 0);
-    const label = `${s.name}${slot ? ` (${ORD(slot)}-level slot)` : pool ? " (per day)" : ""}`;
+    const s = ms.spell ? spells.get(ms.spell) : undefined;
+    if (!s || !ACTION_UNITS.includes(s.castingTime.unit)) continue;
+    const d = damage.get(s.id), fx = effects?.get(s.id);
+    const bonus = s.castingTime.unit === "bonus-action";
+    const conc = s.duration.concentration;
     const range = s.range.kind === "touch" ? 5 : s.range.kind === "self" ? 0 : s.range.distance ?? 60;
-    const hitWords = parts.map((p) => `${p.average} (${p.dice}) ${p.type} damage`).join(" plus ");
-    const area = d.save ? areaWords(s) : undefined;
-    const base = { spell: s.id, ...(pool ? { pool } : {}), slot, count, avg, range, damage: parts as DamagePart[] };
-    if (d.attack && ms.toHit !== undefined) {
-      const kind = d.attack === "melee" ? "melee-spell" : "ranged-spell";
-      out.push({ ...base, area: false, entry: {
-        name: label,
-        text: `${d.attack === "melee" ? "Melee" : "Ranged"} Spell Attack: ${ms.toHit >= 0 ? "+" : ""}${ms.toHit} to hit, ${d.attack === "melee" ? "reach 5 ft." : `range ${range} ft.`}, one target${count > 1 ? ` (${count} times)` : ""}. Hit: ${hitWords}.`,
-        attack: { kind, toHit: ms.toHit, ...(d.attack === "melee" ? { reach: 5 } : { range: { normal: range, long: range } }), target: "one target", damage: parts },
-      } });
-    } else if (d.save && ms.dc !== undefined) {
-      const ability = d.save.ability;
-      out.push({ ...base, area: !!area, save: { ability, dc: ms.dc, half: d.save.half }, entry: {
-        name: label,
-        text: `${area ? `Each creature ${area.startsWith("each") ? area.slice(5) : area}` : `One creature within ${range} feet`} must make a DC ${ms.dc} ${ability.toUpperCase()} saving throw, taking ${hitWords} on a failed save${d.save.half ? ", or half as much damage on a successful one" : ""}.`,
-        save: { ability, dc: ms.dc, damage: parts, half: d.save.half },
-      } });
-    } else if (!d.attack && !d.save) {
-      out.push({ ...base, area: false, auto: true, entry: {
-        name: label,
-        text: `${count} dart${count > 1 ? "s" : ""}, each hitting a creature within ${range} feet automatically for ${hitWords}.`,
-      } });
+    const area = areaWords(s);
+    // which pools it can pay with: the cheapest, and the higher slots when upcasting adds something
+    const payable = ms.pools.filter((k) => left(k) > 0);
+    if (ms.pools.length && !payable.length) continue;
+    const upcasts = !!(d?.upcast || (s.higherLevels && /additional creature/i.test(s.higherLevels)));
+    const pools: (string | undefined)[] = !ms.pools.length ? [undefined] : upcasts ? payable : [payable[0]];
+    for (const pool of pools) {
+      const slot = pool?.startsWith("slot:") ? +pool.slice(5) : 0;
+      const above = slot > s.level ? slot - s.level : 0;
+      const label = `${s.name}${slot ? ` (${ORD(slot)}-level slot)` : pool ? " (per day)" : ""}`;
+      const base = { spell: s.id, ...(pool ? { pool } : {}), slot, range, ...(bonus ? { bonus: true } : {}), ...(conc ? { concentration: true } : {}) };
+      if (d && d.when !== "later" && (d.kind === "healing" || (s.duration.kind === "instantaneous" && !conc && !bonus))) {
+        const tier = s.level === 0 ? 1 + (ms.casterLevel >= 5 ? 1 : 0) + (ms.casterLevel >= 11 ? 1 : 0) + (ms.casterLevel >= 17 ? 1 : 0) : 1;
+        const steps = d.upcast ? Math.floor(above / (d.upcast.every ?? 1)) : 0;
+        const count = (d.count ?? 1) * (d.count && s.level === 0 ? tier : 1) + (d.upcast?.count ?? 0) * steps;
+        const parts = d.parts.map((p, i) => {
+          let dice = s.level === 0 && !d.count ? scaleDice(p.dice, tier) : p.dice;
+          if (i === 0 && d.upcast?.dice && steps) dice = addDice(dice, d.upcast.dice, steps);
+          return { average: averageOf(dice), dice: dice.replace(/\s+/g, ""), type: p.type ?? "force" };
+        });
+        if (d.kind === "healing") {
+          // the caster's spellcasting modifier, from its save DC (8 + proficiency + modifier; proficiency by caster level)
+          const mod = d.addMod && ms.dc !== undefined ? Math.max(0, ms.dc - 8 - (2 + Math.floor((Math.max(1, ms.casterLevel) - 1) / 4))) : 0;
+          const heal = parts.map((p, i) => (i === 0 && mod ? { ...p, average: p.average + mod, dice: `${p.dice}+${mod}` } : p));
+          const avg = heal.reduce((t, p) => t + p.average, 0);
+          out.push({ ...base, kind: "heal", area: false, count: 1, avg, damage: heal as DamagePart[], targets: targetCount(s, slot),
+            entry: { name: label, text: `Heals ${heal.map((p) => `${p.average} (${p.dice})`).join(" + ")} hit points${targetCount(s, slot) > 1 ? ` on up to ${targetCount(s, slot)} creatures` : " on one creature"} within ${range || 5} feet.` } });
+          continue;
+        }
+        const avg = parts.reduce((t, p) => t + p.average, 0);
+        const hitWords = parts.map((p) => `${p.average} (${p.dice}) ${p.type} damage`).join(" plus ");
+        const dmgBase = { ...base, kind: "damage" as const, count, avg, damage: parts as DamagePart[] };
+        const dArea = d.save ? area : undefined;
+        if (d.attack && ms.toHit !== undefined) {
+          const kind = d.attack === "melee" ? "melee-spell" : "ranged-spell";
+          out.push({ ...dmgBase, area: false, entry: {
+            name: label,
+            text: `${d.attack === "melee" ? "Melee" : "Ranged"} Spell Attack: ${ms.toHit >= 0 ? "+" : ""}${ms.toHit} to hit, ${d.attack === "melee" ? "reach 5 ft." : `range ${range} ft.`}, one target${count > 1 ? ` (${count} times)` : ""}. Hit: ${hitWords}.`,
+            attack: { kind, toHit: ms.toHit, ...(d.attack === "melee" ? { reach: 5 } : { range: { normal: range, long: range } }), target: "one target", damage: parts },
+          } });
+        } else if (d.save && ms.dc !== undefined) {
+          const ability = d.save.ability;
+          out.push({ ...dmgBase, area: !!dArea, save: { ability, dc: ms.dc, half: d.save.half }, entry: {
+            name: label,
+            text: `${dArea ? `Each creature ${dArea.startsWith("each") ? dArea.slice(5) : dArea}` : `One creature within ${range} feet`} must make a DC ${ms.dc} ${ability.toUpperCase()} saving throw, taking ${hitWords} on a failed save${d.save.half ? ", or half as much damage on a successful one" : ""}.`,
+            save: { ability, dc: ms.dc, damage: parts, half: d.save.half },
+          } });
+        } else if (!d.attack && !d.save) {
+          out.push({ ...dmgBase, area: false, auto: true, entry: {
+            name: label,
+            text: `${count} dart${count > 1 ? "s" : ""}, each hitting a creature within ${range} feet automatically for ${hitWords}.`,
+          } });
+        }
+        continue;
+      }
+      if (d || bonus) continue; // damage later (smites, auras) or other bonus actions: the DM plays them out
+      // control: a condition on a failed save
+      const ctl = ms.dc !== undefined && !s.id.startsWith("summon-") ? controlOf(s.text) : undefined;
+      if (ctl) {
+        const n = area ? 0 : targetCount(s, slot);
+        out.push({ ...base, kind: "control", area: !!area, count: 1, avg: 0, damage: [], condition: ctl.condition, ...(n ? { targets: n } : {}),
+          save: { ability: ctl.ability, dc: ms.dc!, half: false },
+          entry: { name: label, text: `${area ? `Each creature ${area.startsWith("each") ? area.slice(5) : area}` : n > 1 ? `Up to ${n} creatures within ${range} feet` : `One creature within ${range} feet`} must make a DC ${ms.dc} ${ctl.ability.toUpperCase()} saving throw or be ${ctl.condition}${conc ? " while it concentrates" : ""}.`,
+            save: { ability: ctl.ability, dc: ms.dc!, damage: [], half: false } } });
+        continue;
+      }
+      // a die on rolls: on allies (Bless) or, after a failed save, on enemies (Bane)
+      if (fx?.dice && fx.target === "creature") {
+        const n = targetCount(s, slot);
+        const save = /(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) saving throw/i.exec(s.text);
+        const kind = fx.dice.sign > 0 ? "buff" : "debuff";
+        if (kind === "debuff" && (!save || ms.dc === undefined)) continue;
+        const ability = save ? (save[1]!.slice(0, 3).toLowerCase() as Ability) : undefined;
+        out.push({ ...base, kind, area: false, count: 1, avg: 0, damage: [], targets: n, dice: { die: fx.dice.die, sign: fx.dice.sign, on: fx.dice.on },
+          ...(kind === "debuff" ? { save: { ability: ability!, dc: ms.dc!, half: false } } : {}),
+          entry: { name: label, text: `Up to ${n} creature${n > 1 ? "s" : ""} within ${range || 5} feet ${kind === "buff" ? "add" : `must make a DC ${ms.dc} ${ability!.toUpperCase()} saving throw or subtract`} ${fx.dice.die} ${kind === "buff" ? "to" : "from"} their ${fx.dice.on.join(" and ")} rolls${conc ? " while it concentrates" : ""}.` } });
+      }
     }
   }
   return out;
+}
+/** "3d6" + k × "1d6" → "4d6" (same die), else appended. */
+function addDice(dice: string, extra: string, k: number): string {
+  const a = /^(\d+)d(\d+)(.*)$/.exec(dice.trim()), b = /^(\d+)d(\d+)$/.exec(extra.trim());
+  if (a && b && a[2] === b[2]) return `${+a[1]! + +b[1]! * k}d${a[2]}${a[3]}`;
+  return `${dice} + ${extra.replace(/^(\d+)/, (n) => String(+n * k))}`;
 }

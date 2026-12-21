@@ -11,7 +11,7 @@ import {
   BEATS, FATE_TEMPLATES, fireRevival, INTERVENTIONS, letItStand, narrate, normalizeFate, normalizeSettings, spendFate, templateOf,
   defaultBudget, type FateData, type FateTrigger, type InterventionId, type Leniency, type TemplateKey,
 } from "@cs/engine";
-import { useMyCampaigns, useProfile } from "../lib/auth";
+import { useMyCampaigns, useProfile, useRunsTable } from "../lib/auth";
 import { supabase, must } from "../lib/supabase";
 import { cryptoRng } from "../lib/dice";
 import type { Json } from "../lib/database.types";
@@ -166,12 +166,12 @@ export default function Fate() {
   const [error, setError] = useState<string | null>(null);
   const [told, setTold] = useState<string | null>(null);
   const [editing, setEditing] = useState<TemplateKey | null>(null);
+  const runs = useRunsTable(id);
   const [draft, setDraft] = useState("");
 
   if (campaign.isLoading || profile.isLoading || mine.isLoading || fate.isLoading) return <Spinner />;
   if (!campaign.data) return <ErrorText error={campaign.error ?? "Campaign not found"} />;
-  const isDm = !!profile.data?.is_admin || mine.data?.find((m) => m.campaign.id === id)?.role === "dm";
-  if (!isDm) return <Card><p className="text-sm">Only the DM sees fate.</p></Card>;
+  if (!runs) return <Card><p className="text-sm">Only the DM sees fate.</p></Card>;
   const f = fate.data!;
   const run = async (fn: () => Promise<unknown>) => { setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } };
 

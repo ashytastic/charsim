@@ -11,25 +11,26 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   normalizeSettings, fateTriggers, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, endFight, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
-  castOptions, parseCasting, spellIndex, tacticsFor, type MonsterCasting, type SpellCast,
+  castOptions, parseCasting, planLegendary, spellIndex, tacticsFor, type MonsterCasting, type SpellCast,
 } from "@cs/engine";
 import { CONDITIONS, DAMAGE_TYPES, type AdventureFlow, type Monster, type StatEntry } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useCampaignContent, useCollection, useMonsters } from "../lib/content";
 import { saveFlow } from "../lib/flow";
 import { useHpFallback } from "../lib/hpFallback";
+import { useRunner } from "../lib/runner";
 import { supabase, must } from "../lib/supabase";
 import { cryptoRng } from "../lib/dice";
 import type { Json } from "../lib/database.types";
 import { MonsterCard } from "./Encounters";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { TurnPanel, damageText, type RollMode, type RollOpts } from "./CombatTurn";
-import { AiTurn, battleMapOf, saveMapTokens } from "./AiTurn";
+import { AiTurn, battleMapOf, saveMapTokens, unitsOf } from "./AiTurn";
 import { FateAlerts, useFate, type FateTriggerWithIds } from "./Fate";
 import { MapView, useCampaignMaps, type MapPatch } from "../components/MapView";
 import { BattleSetup, FightEnd } from "./CombatStory";
 import { storyOf } from "../lib/story";
-import { tokensOf } from "../components/BattleGrid";
+import { engineGrid, gridOf, tokensOf } from "../components/BattleGrid";
 
 type EncounterData = { party?: string[]; groups?: Group[]; combat?: CombatState } & Record<string, unknown>;
 /** A monster roll waiting to be sent to player sheets. */
@@ -41,6 +42,8 @@ type Roll = {
   rider?: MonsterSave;
   attack?: { total: number; d20: number; other?: number; crit: boolean; miss: boolean };
   save?: MonsterSave;
+  /** A control spell: the condition a failed save imposes, and how it ends (for the player's sheet). */
+  condition?: string; conditionNote?: string;
 };
 type PcView = { name: string; d: Derived; hp: number; temp: number; conditions: string[]; init?: number; death: { ok: number; fail: number } };
 
@@ -105,10 +108,16 @@ export default function Combat() {
     for (const m of byId.values()) if ([...m.traits, ...m.actions].some((t) => /spellcasting/i.test(t.name))) out.set(m.id, parseCasting(m, lookup));
     return out;
   }, [content, byId]);
+  // who runs the fight: the DM's page, or in assisted mode the first open player's page (the others follow live)
+  const assistedEarly = normalizeSettings(campaign.data?.settings).assisted;
+  const member = mine.data?.find((m) => m.campaign.id === id);
+  const canRun = !!profile.data?.is_admin || member?.role === "dm" || (!!member && assistedEarly);
+  const { runner, others } = useRunner(`combat:${eid}`, assistedEarly && canRun);
+  const leading = runner === true;
   // hits on characters land even with their sheet closed: taken here after a few seconds, logged
   const logLines = useRef<(lines: string[], ended?: string[]) => void>(() => undefined);
   useHpFallback(id, {
-    enabled: true, content, monsters: byId,
+    enabled: leading, content, monsters: byId,
     onApplied: (a) => logLines.current([`${a.name}, ${a.what}: ${a.lines.map((l) => `${l.label}${l.detail ? ` (${l.detail})` : ""}`).join("; ")}`,
       ...a.ended.map((c) => `${a.name} loses concentration on ${c.name}`)], a.ended.map((c) => c.uid)),
     onError: (m) => logLines.current([m]),
@@ -124,17 +133,34 @@ export default function Combat() {
   };
   // first open: the saved fight, or a new one from the encounter's monsters and party
   useEffect(() => {
-    if (state || !encounter.data || !monsters.data || !content || characters.isLoading) return;
+    if (state || runner === null || !encounter.data || !monsters.data || !content || characters.isLoading) return;
     const d = encounter.data.data as unknown as EncounterData;
     data.current = d;
     if (d.combat) return setState(d.combat);
+    if (!runner) return; // the page running it starts the fight
     let s = addMonsters(newCombat(), d.groups ?? [], byId, cryptoRng);
     for (const cid of d.party ?? []) { const p = party.get(cid); if (p) s = addCharacter(s, { id: cid, name: p.name, dex: p.d.abilities.dex.mod, init: p.init }); }
     setState(s);
     // saved at once: map tokens and the cockpit refer to these creatures before anything else changes
     data.current = { ...d, combat: s };
     void store().then(({ error }) => setSaved(error ? "error" : "saved"));
-  }, [encounter.data, monsters.data, content, characters.isLoading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [encounter.data, monsters.data, content, characters.isLoading, runner]); // eslint-disable-line react-hooks/exhaustive-deps
+  // following another page's fight: its saves arrive live; when it ends, back to where it came from
+  useEffect(() => {
+    if (runner !== false) return;
+    const ch = supabase.channel(`follow:${eid}`)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "encounters", filter: `id=eq.${eid}` }, (p) => {
+        const row = p.new as NonNullable<typeof encounter.data>;
+        qc.setQueryData(["encounter", eid], row);
+        const d = row.data as unknown as EncounterData;
+        data.current = d;
+        if (d.combat) setState(d.combat);
+        else if (storyOf(row.data)) void navigate(`/campaign/${id}/${assistedEarly ? "play" : "cockpit"}`);
+        else setState(null);
+      })
+      .subscribe();
+    return () => { void supabase.removeChannel(ch); };
+  }, [runner, eid]); // eslint-disable-line react-hooks/exhaustive-deps
   // save a moment after each change
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const set = (fn: (s: CombatState) => CombatState) => setState((s) => {
@@ -158,7 +184,7 @@ export default function Combat() {
   const claiming = useRef(false);
   useEffect(() => {
     const r = incoming.data?.[0];
-    if (!r || !state || claiming.current) return;
+    if (!leading || !r || !state || claiming.current) return;
     claiming.current = true;
     void (async () => {
       const del = await supabase.from("combat_events").delete().eq("id", r.id).select("id");
@@ -166,7 +192,7 @@ export default function Combat() {
       qc.setQueryData<typeof incoming.data>(["combat-events", eid], (rows) => rows?.filter((x) => x.id !== r.id));
       claiming.current = false;
     })();
-  }, [incoming.data, state === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [incoming.data, state === null, leading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the battle map this fight is on (tokens linked to its creatures): the monster AI plans on it
   const maps = useCampaignMaps(id);
@@ -181,7 +207,7 @@ export default function Combat() {
   const [ending, setEnding] = useState(false);
   // a creature's movement starts afresh on its turn
   useEffect(() => {
-    if (!battleMap || !state?.active) return;
+    if (!leading || !battleMap || !state?.active) return;
     const tokens = tokensOf(battleMap.tokens);
     if (!tokens.some((t) => t.combatant === state.active && (t.moved || t.dash))) return;
     void saveMapTokens(qc, id, battleMap, tokens.map((t) => (t.combatant === state.active ? { ...t, moved: 0, dash: false } : t)));
@@ -191,14 +217,17 @@ export default function Combat() {
   const [adding, setAdding] = useState({ monster: "", count: 1, pc: "" });
   const [note, setNote] = useState<string | null>(null);
   const [rolls, setRolls] = useState<Roll[]>([]);
-  // solo (no DM): monsters' rolls go straight to their targets, and their turns pass by themselves
-  const solo = normalizeSettings(campaign.data?.settings).solo;
+  // assisted mode (AI DM): monsters' rolls go straight to their targets, and their turns pass by themselves
+  const assisted = normalizeSettings(campaign.data?.settings).assisted;
+  // monsters act by themselves (assisted mode, or the DM's switch); the DM can pause it for a moment
+  const [paused, setPaused] = useState(false);
+  const auto = (assisted || normalizeSettings(campaign.data?.settings).autoMonsters) && !paused;
   const autoResolve = useRef<((r: Roll) => void) | null>(null);
   const handled = useRef(new Set<number>());
   useEffect(() => {
-    if (!solo || !autoResolve.current) return;
+    if (!auto || !leading || !autoResolve.current) return;
     for (const r of rolls) if (!handled.current.has(r.key)) { handled.current.add(r.key); autoResolve.current(r); }
-  }, [rolls, solo]);
+  }, [rolls, auto]);
   /** Solo: characters with no initiative yet roll it as combat starts (d20 + Dexterity modifier, PHB p. 189). */
   const rollPcInitiative = (s: CombatState): CombatState => {
     const lines: string[] = [];
@@ -211,18 +240,37 @@ export default function Combat() {
     return { ...s, combatants, log: [...(s.log ?? []), ...lines].slice(-50) };
   };
   const advanceFrom = (uid: string) => setTimeout(() => set((s) => (s.active === uid ? nextTurn(s, cryptoRng) : s)), 1500);
-  // solo: a monster that's down or out passes its turn
+  // a monster's concentration that ended (damage, dropping, leaving the fight): its spell lets go of its targets
+  const endConcentration = useRef<((caster: string, k: NonNullable<Combatant["concentration"]>) => void) | null>(null);
+  const held = useRef(new Map<string, { name: string; k: NonNullable<Combatant["concentration"]> }>());
   useEffect(() => {
-    if (!solo || !state?.active || !state.round) return;
+    if (!state || !leading) return;
+    const now = new Map<string, { name: string; k: NonNullable<Combatant["concentration"]> }>();
+    for (const c of state.combatants) if (c.concentration && !c.out) now.set(c.uid, { name: c.name, k: c.concentration });
+    for (const [uid, was] of held.current) if (now.get(uid)?.k.castUid !== was.k.castUid) endConcentration.current?.(was.name, was.k);
+    held.current = now;
+  }, [state, leading]);
+  // monsters acting by themselves: at the end of each other creature's turn, legendary monsters take a legendary action
+  const legendaryAfter = useRef<((ended: string) => void) | null>(null);
+  const lastActive = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const ended = lastActive.current;
+    lastActive.current = state?.active;
+    if (!auto || !leading || !state?.round || !ended || ended === state.active) return;
+    const t = setTimeout(() => legendaryAfter.current?.(ended), 400);
+    return () => clearTimeout(t);
+  }, [auto, leading, state?.active, state?.round]); // eslint-disable-line react-hooks/exhaustive-deps
+  // assisted: a monster that's down or out passes its turn
+  useEffect(() => {
+    if (!auto || !leading || !state?.active || !state.round) return;
     const c = state.combatants.find((x) => x.uid === state.active);
     if (c?.kind === "monster" && (c.out || (c.hp !== undefined && c.hp <= 0))) { const t = advanceFrom(c.uid); return () => clearTimeout(t); }
-  }, [solo, state?.active, state?.round]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [auto, state?.active, state?.round]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (campaign.isLoading || profile.isLoading || mine.isLoading || encounter.isLoading || monsters.isLoading || characters.isLoading || !content) return <Spinner />;
   if (!campaign.data || !encounter.data) return <ErrorText error={campaign.error ?? encounter.error ?? "Encounter not found"} />;
-  const canRun = !!profile.data?.is_admin || mine.data?.find((m) => m.campaign.id === id)?.role === "dm";
   if (!canRun) return <Card><p className="text-sm">Only the DM or admin can run combat.</p></Card>;
-  if (!state) return <Spinner />;
+  if (!state) return runner === false ? <Card><p className="text-sm text-muted">Waiting for the fight to start on another player's page…</p></Card> : <Spinner />;
 
   const list = combatOrder(state);
   const active = list.find((c) => c.uid === state.active);
@@ -240,6 +288,7 @@ export default function Combat() {
       kind: "damage", spell: `${r.from}: ${r.name}`, parts: r.parts.map((p) => ({ amount: p.amount, type: p.type })),
       ...(r.attack ? { attack: { total: r.attack.total, crit: r.attack.crit } } : {}),
       ...(r.save ? { save: { ability: r.save.ability, dc: r.save.dc, half: !!r.save.half } } : {}),
+      ...(r.condition ? { condition: r.condition, ...(r.conditionNote ? { note: r.conditionNote } : {}) } : {}),
     };
     const rows = targets.map((cid) => ({ character_id: cid, campaign_id: id, from_name: r.from.slice(0, 100), event: event as unknown as NonNullable<Json> }));
     const { error } = await supabase.from("character_hp_events").insert(rows);
@@ -261,7 +310,11 @@ export default function Combat() {
       const name = `${e.name}${option.label ? ` (${option.label})` : ""}${extra.text ? ` (to hit${extra.text})` : ""}`;
       setRolls((x) => [{ ...base, name, parts: a.miss ? [] : a.parts, attack: a, magical: e.attack!.kind.includes("spell"), ...(hit.rider && e.save ? { rider: e.save as MonsterSave } : {}) }, ...x].slice(0, 20));
     } else if (e.save) {
-      setRolls((x) => [{ ...base, name: e.name, parts: rollDamage(e.save!.damage ?? [], cryptoRng), save: e.save as MonsterSave, magical: true }, ...x].slice(0, 20));
+      // an area control spell (planned as an area): its condition, and the caster's concentration on everyone in it
+      const sp = spellsOf(c)?.casts.find((x) => x.entry.name === e.name && x.kind === "control");
+      const ctl = sp ? { condition: sp.condition!, ...(sp.concentration ? { conditionNote: `it lasts while ${c.name} concentrates; the spell may let you repeat the save at the end of your turns` } : {}) } : {};
+      if (sp?.concentration) set((s) => updateCombatant(s, c.uid, (x) => ({ ...x, concentration: { name: e.name.replace(/ \(.*\)$/, ""), castUid: crypto.randomUUID(), targets: opts.targets ?? (opts.target ? [opts.target] : []), condition: sp.condition! } })));
+      setRolls((x) => [{ ...base, name: e.name, parts: rollDamage(e.save!.damage ?? [], cryptoRng), save: e.save as MonsterSave, magical: true, ...ctl }, ...x].slice(0, 20));
     } else if (opts.damage?.length) {
       // damage that always lands (a spell's darts): no attack roll, no save
       setRolls((x) => [{ ...base, name: e.name, parts: rollDamage(opts.damage!, cryptoRng), magical: true }, ...x].slice(0, 20));
@@ -270,7 +323,7 @@ export default function Combat() {
   const spellsOf = (c: Combatant): { casting: MonsterCasting; casts: SpellCast[] } | undefined => {
     const casting = c.monster ? castings.get(c.monster) : undefined;
     if (!casting || !content) return undefined;
-    return { casting, casts: castOptions(casting, c.castUsed, content.spells, content.spellDamage) };
+    return { casting, casts: castOptions(casting, c.castUsed, content.spells, content.spellDamage, content.spellEffects) };
   };
   /** Spend a spell slot or daily use (none for at-will), and log the cast. */
   const cast = (c: Combatant, spell: string, pool?: string) =>
@@ -296,6 +349,7 @@ export default function Combat() {
         kind: "damage", spell: r.name, parts: r.parts.map((p) => ({ amount: p.amount, type: p.type })), magical: !!r.magical,
         ...(r.attack ? { attack: { total: r.attack.miss ? -1 : r.attack.total, crit: r.attack.crit } } : {}),
         ...(r.save ? { save: { ability: r.save.ability, dc: r.save.dc, half: !!r.save.half } } : {}),
+        ...(r.condition ? { condition: r.condition } : {}),
       };
       set((s) => mons.reduce((acc, m) => applyCombatEvent(acc, m.uid, ev, byId, cryptoRng, r.from), s));
       setNote(`${r.from}'s ${r.name} against ${mons.map((m) => m.name).join(", ")}: see the log.`);
@@ -341,13 +395,13 @@ export default function Combat() {
         await saveFlow(qc, id, flow, (p) => endFight(flow, p, story, encounter.data!.name, won).progress);
       }
       await qc.invalidateQueries({ queryKey: ["encounters", id] });
-      if (story) { void navigate(`/campaign/${id}/${solo ? "play" : "cockpit"}`); return; }
+      if (story) { void navigate(`/campaign/${id}/${assisted ? "play" : "cockpit"}`); return; }
       setState(null);
       void qc.invalidateQueries({ queryKey: ["encounter", eid] });
     } catch (e) { setNote(`Couldn't end the fight: ${e instanceof Error ? e.message : String(e)}`); }
     setEnding(false);
   };
-  // solo: a monster's roll resolves on its picked targets; an attack's saving-throw rider follows when the attack hits
+  // assisted: a monster's roll resolves on its picked targets; an attack's saving-throw rider follows when the attack hits
   autoResolve.current = (r: Roll) => {
     const from = state.combatants.find((c) => c.uid === r.fromUid);
     if (from?.kind !== "monster") return;
@@ -360,6 +414,68 @@ export default function Combat() {
       if (r.attack.crit || ac === undefined || r.attack.total >= ac) rollRider(r, targets[0]);
     }
   };
+  /** A monster's spell that heals its allies, holds its enemies (control) or blesses or hinders: played out here. */
+  const support = (c: Combatant, sp: SpellCast, targets: string[]) => {
+    const castUid = crypto.randomUUID();
+    const name = sp.entry.name.replace(/ \(.*\)$/, "");
+    const who = targets.map((u) => state.combatants.find((x) => x.uid === u)).filter((x): x is Combatant => !!x);
+    if (sp.kind === "heal") {
+      const parts = rollDamage(sp.damage, cryptoRng);
+      const n = parts.reduce((t, p) => t + p.amount, 0);
+      set((s) => who.reduce((acc, t) => applyCombatEvent(acc, t.uid, { kind: "healing", spell: name, parts: [{ amount: n }] }, byId, cryptoRng, c.name), s));
+    } else if (sp.kind === "control" && sp.save) {
+      const note = sp.concentration ? `it lasts while ${c.name} concentrates; the spell may let you repeat the save at the end of your turns` : undefined;
+      const key = Date.now() + Math.random();
+      setRolls((x) => [{ key, from: c.name, fromUid: c.uid, name, parts: [], targets, save: { ability: sp.save!.ability, dc: sp.save!.dc, half: false }, magical: true, condition: sp.condition!, ...(note ? { conditionNote: note } : {}) }, ...x].slice(0, 20));
+    } else if (sp.kind === "buff" && sp.dice) {
+      const effect = { castUid, name, from: c.name, fromId: c.uid, ...(sp.concentration ? { concentration: true } : {}), summary: `+${sp.dice.die} on ${sp.dice.on.join(" and ")} rolls`, dice: sp.dice };
+      set((s) => who.reduce((acc, t) => applyCombatEvent(acc, t.uid, { kind: "effect", effect }, byId, cryptoRng, c.name), s));
+    } else if (sp.kind === "debuff" && sp.dice && sp.save) {
+      // the characters' saves rolled here, a failure puts the die on their sheet (removed when the spell ends)
+      const lines: string[] = [];
+      const rows = who.filter((t) => t.kind === "pc" && t.character && party.has(t.character)).flatMap((t) => {
+        const save = party.get(t.character!)!.d.abilities[sp.save!.ability].save;
+        const d20 = 1 + Math.floor(cryptoRng() * 20), ok = d20 + save >= sp.save!.dc;
+        lines.push(`${t.name}: ${ABIL_NAME[sp.save!.ability]} save ${d20 + save} vs DC ${sp.save!.dc}: ${ok ? "made" : `failed, ${sp.dice!.die} off their ${sp.dice!.on.join(" and ")} rolls`}`);
+        return ok ? [] : [{ character_id: t.character!, campaign_id: id, from_name: c.name.slice(0, 100), effect: { name, spell: sp.spell, from: c.name, effects: [], dice: sp.dice, ...(sp.concentration ? { concentration: true } : {}), castUid } as unknown as NonNullable<Json> }];
+      });
+      if (rows.length) void supabase.from("character_effects").insert(rows).then(({ error }) => { if (error) setNote(`Couldn't put ${name} on the sheets: ${error.message}`); });
+      set((s) => ({ ...s, log: [...(s.log ?? []), ...lines].slice(-50) }));
+    }
+    if (sp.concentration) set((s) => updateCombatant(s, c.uid, (x) => ({ ...x, concentration: { name, castUid, targets, ...(sp.condition ? { condition: sp.condition } : {}) } })));
+    set((s) => ({ ...s, log: [...(s.log ?? []), `${c.name} casts ${sp.entry.name} on ${who.map((t) => t.name).join(", ")}`].slice(-50) }));
+  };
+  // a monster's concentration ends: its spell's hold on its targets goes (effects on monsters, conditions and dice on sheets)
+  endConcentration.current = (caster: string, k: NonNullable<Combatant["concentration"]>) => {
+    set((s) => {
+      let n = applyCombatEvent(s, "", { kind: "effect-end", castUid: k.castUid }, byId, cryptoRng, caster);
+      if (k.condition) n = { ...n, combatants: n.combatants.map((x) => (k.targets.includes(x.uid) && x.kind === "monster" ? { ...x, conditions: x.conditions.filter((y) => y !== k.condition) } : x)) };
+      return { ...n, log: [...(n.log ?? []), `${caster}'s ${k.name} ends`].slice(-50) };
+    });
+    const pcs = k.targets.map((u) => state.combatants.find((x) => x.uid === u)).filter((x): x is Combatant => x?.kind === "pc" && !!x.character);
+    if (k.condition && pcs.length) void supabase.from("character_hp_events").insert(pcs.map((t) => ({ character_id: t.character!, campaign_id: id, from_name: caster.slice(0, 100), event: { kind: "condition-end", spell: `${caster}'s ${k.name}`, parts: [], condition: k.condition } as unknown as NonNullable<Json> })));
+    if (pcs.length) void supabase.from("character_effects").delete().eq("effect->>castUid", k.castUid);
+  };
+  legendaryAfter.current = (ended: string) => {
+    if (!battleMap) return;
+    const OUT = ["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"];
+    for (const c of state.combatants) {
+      const m = c.monster ? byId.get(c.monster) : undefined;
+      if (!m?.legendary || !c.legendary || c.uid === ended || c.out || (c.hp !== undefined && c.hp <= 0) || c.conditions.some((x) => OUT.includes(x))) continue;
+      const left = c.legendary.max - c.legendary.used;
+      if (left <= 0) continue;
+      try {
+        const g = gridOf(battleMap.grid);
+        if (!g) return;
+        const units = unitsOf(battleMap, state, byId, party);
+        if (!units.some((u) => u.uid === c.uid)) continue;
+        const pick = planLegendary({ grid: engineGrid(g, diagonals), units, me: c.uid, monster: m, left, spent: c.spent, leniency });
+        if (!pick) continue;
+        if (pick.area) roll(c, pick.use, "normal", pick.cost, { targets: [...pick.area.targets, ...pick.area.allies] });
+        else for (const a of pick.attacks) roll(c, pick.use, a.mode, pick.cost, { target: a.target, option: a.option });
+      } catch (e) { setNote(`${c.name}'s legendary action: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+  };
   const patchMap = (p: MapPatch) => {
     if (!battleMap) return;
     void qc.cancelQueries({ queryKey: ["campaign-maps", id] });
@@ -368,12 +484,64 @@ export default function Combat() {
   };
   const diagonals = normalizeSettings(campaign.data.settings).diagonals;
 
+  if (!leading) {
+    // another player's page runs this fight: follow it, act from your sheet and the map, and end your own turn
+    const yours = active?.kind === "pc" && characters.data?.some((c) => c.id === active.character && c.owner_id === profile.data?.id);
+    const endTurn = async () => {
+      const { error } = await supabase.from("combat_events").insert({ encounter_id: eid, campaign_id: id, target: active!.uid, from_character_id: active!.character ?? null, from_name: active!.name, event: { kind: "end-turn" } as unknown as NonNullable<Json> });
+      setNote(error ? `Couldn't end the turn: ${error.message}` : "Turn ended.");
+    };
+    const health = (c: Combatant) => {
+      const pc = c.character ? party.get(c.character) : undefined;
+      if (pc) return `${pc.hp}/${pc.d.hp.max} HP`;
+      if (c.out) return "out of the fight";
+      if (c.hp === undefined || c.maxHp === undefined) return "";
+      return c.hp <= 0 ? "down" : c.hp * 2 <= c.maxHp ? "bloodied" : c.hp < c.maxHp ? "hurt" : "unhurt";
+    };
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="text-2xl font-semibold">Combat: {encounter.data.name}</h1>
+          <Link to={`/campaign/${id}/play`} className="text-sm text-accent hover:underline">Story</Link>
+          <span className="ml-auto text-xs text-subtle">Run by another player's page ({others + 1} here): it follows live</span>
+        </div>
+        <Card>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-lg font-semibold tabular-nums">{state.round ? `Round ${state.round}` : "Not started"}</span>
+            {active && <span className="text-sm text-muted">· {active.name}'s turn</span>}
+            {yours && <span className="ml-auto flex gap-2">
+              <Link to={`/character/${active!.character}/play`} className="text-sm text-accent hover:underline">Your sheet</Link>
+              <Button onClick={() => void endTurn()}>End my turn</Button>
+            </span>}
+          </div>
+          {yours && <p className="mt-2 text-sm">Your turn: move your token on the map and act from your sheet (attacks and spells on monsters land here). Then end your turn.</p>}
+          {note && <p className="mt-2 text-sm text-sky-700 dark:text-sky-300" role="status">{note}</p>}
+          {(state.log ?? []).length > 0 && (
+            <ul className="mt-2 space-y-0.5 text-xs text-muted" aria-label="Combat log">
+              {state.log!.slice(-8).map((l, i) => <li key={i}>{l}</li>)}
+            </ul>
+          )}
+        </Card>
+        <Card title="Initiative order">
+          <ul className="space-y-1 text-sm" aria-label="Initiative order">
+            {list.map((c) => (
+              <li key={c.uid} className={`flex gap-2 rounded px-2 py-0.5 ${c.uid === state.active ? "bg-accent/10 font-medium" : ""}`}>
+                <span className="w-8 tabular-nums text-subtle">{c.init ?? "–"}</span><span>{c.name}</span><span className="ml-auto text-xs text-muted">{health(c)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+        {battleMap && <MapView key={battleMap.id} m={battleMap} isDm diagonals={diagonals} patch={patchMap} collapseKey="combat-map" />}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h1 className="text-2xl font-semibold">Combat: {encounter.data.name}</h1>
         <Link to={`/campaign/${id}/encounters`} className="text-sm text-accent hover:underline">Encounters</Link>
-        <span className="ml-auto text-xs text-subtle">{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : "Saved"}</span>
+        <span className="ml-auto text-xs text-subtle">{others > 0 ? `${others} other player${others > 1 ? "s" : ""} following · ` : ""}{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : "Saved"}</span>
       </div>
 
       <Card>
@@ -381,8 +549,13 @@ export default function Combat() {
           <span className="text-lg font-semibold tabular-nums">{state.round ? `Round ${state.round}` : "Not started"}</span>
           {active && <span className="text-sm text-muted">· {active.name}'s turn</span>}
           <span className="ml-auto flex flex-wrap gap-2">
+            {!assisted && normalizeSettings(campaign.data.settings).autoMonsters && (
+              <label className="flex items-center gap-1 text-xs text-muted" title="Monsters act by themselves (campaign settings); pause it to run a turn by hand">
+                <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} /> Pause monsters
+              </label>
+            )}
             <Button variant="secondary" onClick={() => set(previousTurn)} disabled={!state.round}>Previous</Button>
-            <Button onClick={() => set((s) => nextTurn(!s.round && solo ? rollPcInitiative(s) : s, cryptoRng))}>{state.round ? "Next turn" : "Start combat"}</Button>
+            <Button onClick={() => set((s) => nextTurn(!s.round && assisted ? rollPcInitiative(s) : s, cryptoRng))}>{state.round ? "Next turn" : "Start combat"}</Button>
             <Button variant="ghost" title="Roll every monster's initiative again" onClick={() => set((s) => ({ ...s, combatants: s.combatants.map((c) => (c.kind === "monster" ? { ...c, init: 1 + Math.floor(cryptoRng() * 20) + c.dex } : c)) }))}>Reroll monsters</Button>
             <Button variant="ghost" onClick={() => { if (confirm("End this combat? The order, hit points and notes are cleared.")) void endCombat(); }}>End combat</Button>
           </span>
@@ -395,22 +568,22 @@ export default function Combat() {
         )}
       </Card>
 
-      <FightEnd campaignId={id} story={story} state={state} busy={ending} solo={solo} end={(won) => void endCombat(story ? won : undefined)} />
+      <FightEnd campaignId={id} story={story} state={state} busy={ending} assisted={assisted} end={(won) => void endCombat(story ? won : undefined)} />
       <FateAlerts campaignId={id} fate={fate} triggers={fateFound} forget={fateForget} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
       {state.round > 0 && active?.kind === "monster" && active.monster && byId.has(active.monster) && (active.hp === undefined || active.hp > 0) && (
         <AiTurn key={`${active.uid}:${state.round}`} campaignId={id} qc={qc} map={battleMap} state={state} active={active} monster={byId.get(active.monster)!} byId={byId} party={party}
           diagonals={normalizeSettings(campaign.data.settings).diagonals} leniency={normalizeSettings(campaign.data.settings).leniency} tactics={tacticsFor(normalizeSettings(campaign.data.settings).tactics, normalizeSettings(campaign.data.settings).tacticsBy?.[active.monster])}
-          spells={spellsOf(active)} cast={cast} auto={solo} onDone={() => advanceFrom(active.uid)}
+          spells={spellsOf(active)} cast={cast} support={support} auto={auto} onDone={() => advanceFrom(active.uid)}
           roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
       )}
-      {solo && state.round > 0 && active?.kind === "pc" && (
+      {assisted && state.round > 0 && active?.kind === "pc" && (
         <p className="rounded-md border border-accent/40 bg-accent/5 p-2 text-sm" role="status">
           {active.name}'s turn: move your token on the map and act from your <Link className="text-accent hover:underline" to={`/character/${active.character}/play`}>sheet</Link> (attacks and spells on monsters land here), then press Next turn.
         </p>
       )}
       {state.round > 0 && active && (
         <TurnPanel key={active.uid} c={active} m={active.monster ? byId.get(active.monster) : undefined} others={live} monsterOf={(c) => (c.monster ? byId.get(c.monster) : undefined)}
-          spells={spellsOf(active)} cast={cast}
+          spells={spellsOf(active)} cast={cast} support={support}
           roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} use={useAction} sheet={active.character ? `/character/${active.character}/play` : undefined} />
       )}
 
@@ -465,7 +638,8 @@ export default function Combat() {
 
       {battleMap
         ? <MapView key={battleMap.id} m={battleMap} isDm diagonals={diagonals} patch={patchMap} collapseKey="combat-map" />
-        : maps.data && <BattleSetup campaignId={id} qc={qc} maps={maps.data} state={state} byId={byId} party={party} diagonals={diagonals} done={setNote} />}
+        : maps.data && <BattleSetup campaignId={id} qc={qc} maps={maps.data} state={state} byId={byId} party={party} diagonals={diagonals} done={setNote}
+          auto={auto ? { hint: [story?.location, story?.area, story?.scene, story?.label, encounter.data.name].filter(Boolean).join(" ").replace(/-/g, " ") } : undefined} />}
     </div>
   );
 }
