@@ -182,7 +182,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     refetchInterval: 60_000,
   });
   useEffect(() => {
-    const ch = supabase.channel(`effects:${id}`)
+    const ch = supabase.channel(`effects:${id}:${Math.random().toString(36).slice(2, 10)}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "character_effects" }, () => void qc.invalidateQueries({ queryKey: ["effects", id] }))
       .subscribe();
     return () => { void supabase.removeChannel(ch); };
@@ -327,7 +327,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   });
   useEffect(() => {
     if (!isOwner || readOnly) return;
-    const ch = supabase.channel(`hp:${id}`)
+    const ch = supabase.channel(`hp:${id}:${Math.random().toString(36).slice(2, 10)}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "character_hp_events" }, () => void qc.invalidateQueries({ queryKey: ["hp-events", id] }))
       .subscribe();
     return () => { void supabase.removeChannel(ch); };

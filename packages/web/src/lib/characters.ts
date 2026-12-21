@@ -10,7 +10,7 @@ export function useCharacter(id: string) {
   const qc = useQueryClient();
   // follow changes saved elsewhere (a DM's override, rewards, another tab)
   useEffect(() => {
-    const ch = supabase.channel(`character-${id}`)
+    const ch = supabase.channel(`character-${id}:${Math.random().toString(36).slice(2, 10)}`)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "characters", filter: `id=eq.${id}` }, () => void qc.invalidateQueries({ queryKey: ["character", id] }))
       .subscribe();
     return () => { void supabase.removeChannel(ch); };

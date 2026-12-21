@@ -16,6 +16,7 @@ import {
 } from "@cs/engine";
 import { cryptoRng } from "../lib/dice";
 import { ApproachDeck } from "../components/ApproachDeck";
+import { CombatView } from "./Combat";
 import { StoryDeck } from "../components/StoryDeck";
 import { StorySegment, VoiceBar, setStoryAutoRead, storyAutoRead } from "../components/Narration";
 import { hordeTry, instructPrompt, sentences } from "../lib/horde";
@@ -153,7 +154,8 @@ export function StoryPlay({ campaignId: id, embedded }: { campaignId: string; em
     const start = o ? fightStart(o, settings.leniency) : undefined;
     const res = await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: party.map((c) => c.id), ...(start ? { start } : {}) });
     await prog.save((cur) => ({ ...cur, approach: undefined }));
-    void navigate(`/campaign/${id}/combat/${res.id}`);
+    // in the live sheet the fight takes the story's place; on the Play page, to the tracker
+    if (!embedded) void navigate(`/campaign/${id}/combat/${res.id}`);
   });
   // the Fight button: deal the cards first (no foes known, or no party: straight to the fight)
   const meet = (a: AdventureArea) => (!pcs.length || foeOf(a).count === 0 ? fight(a) : run(() => prog.save((cur) => (cur.approach?.at === areaKey(a) ? cur : { ...cur, approach: { at: areaKey(a), stage: "notice", tried: [] } }))));
@@ -260,6 +262,13 @@ export function StoryPlay({ campaignId: id, embedded }: { campaignId: string; em
     });
   });
   const told = p.told?.key === sceneKey ? p.told : undefined;
+  // a story fight going on here: in the live sheet, combat takes the story's place until it ends
+  const liveFight = (fights.data ?? []).find((e) => { const st = storyOf(e.data); return st && st.location === p.location && !outcomeOf(e.data); });
+  if (embedded && liveFight) return (
+    <div className="space-y-3">
+      <CombatView key={liveFight.id} campaignId={id} encounterId={liveFight.id} embedded />
+    </div>
+  );
   // the full list holds back the same roads out the story does (the location's own places first)
   const offered = new Set(beat.kind === "choose" ? beat.options.map((o) => o.id) : beat.kind === "auto" ? [beat.option.id] : []);
   const allChoices = list.filter((x) => x.kind !== "travel" || offered.has(x.id));

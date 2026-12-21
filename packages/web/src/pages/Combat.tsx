@@ -26,6 +26,7 @@ import { MonsterCard } from "./Encounters";
 import { Badge, Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import { TurnPanel, damageText, type RollMode, type RollOpts } from "./CombatTurn";
 import { AiTurn, battleMapOf, saveMapTokens, unitsOf } from "./AiTurn";
+import type { MapToken } from "../components/BattleGrid";
 import { FateAlerts, useFate, type FateTriggerWithIds } from "./Fate";
 import { MapView, useCampaignMaps, type MapPatch } from "../components/MapView";
 import { BattleSetup, FightEnd } from "./CombatStory";
@@ -49,6 +50,14 @@ type PcView = { name: string; d: Derived; hp: number; temp: number; conditions: 
 
 export default function Combat() {
   const { id = "", eid = "" } = useParams();
+  return <CombatView campaignId={id} encounterId={eid} />;
+}
+
+/**
+ * The combat tracker: its own page, or (`embedded`) the live sheet's story column / tab while a story fight runs (the
+ * page that runs the fight then is the player's sheet: nothing waits on a tracker in another tab).
+ */
+export function CombatView({ campaignId: id, encounterId: eid, embedded }: { campaignId: string; encounterId: string; embedded?: boolean }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const profile = useProfile();
@@ -72,13 +81,13 @@ export default function Combat() {
     queryFn: async () => must(await supabase.from("combat_events").select("id, target, from_name, event").eq("encounter_id", eid).order("created_at")),
   });
   useEffect(() => {
-    const ch = supabase.channel(`combat-events:${eid}`)
+    const ch = supabase.channel(`combat-events:${eid}:${Math.random().toString(36).slice(2, 10)}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "combat_events", filter: `encounter_id=eq.${eid}` }, () => void qc.invalidateQueries({ queryKey: ["combat-events", eid] }))
       .subscribe();
     return () => { void supabase.removeChannel(ch); };
   }, [eid, qc]);
   useEffect(() => {
-    const ch = supabase.channel(`combat:${id}`)
+    const ch = supabase.channel(`combat:${id}:${Math.random().toString(36).slice(2, 10)}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "characters", filter: `campaign_id=eq.${id}` }, () => void qc.invalidateQueries({ queryKey: ["characters", id] }))
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "character_hp_events", filter: `campaign_id=eq.${id}` }, () => void qc.invalidateQueries({ queryKey: ["hp-pending", id] }))
       // a sheet claims an event by deleting it; realtime can't filter deletes, so any delete refreshes the count
@@ -150,14 +159,14 @@ export default function Combat() {
   // following another page's fight: its saves arrive live; when it ends, back to where it came from
   useEffect(() => {
     if (runner !== false) return;
-    const ch = supabase.channel(`follow:${eid}`)
+    const ch = supabase.channel(`follow:${eid}:${Math.random().toString(36).slice(2, 10)}`)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "encounters", filter: `id=eq.${eid}` }, (p) => {
         const row = p.new as NonNullable<typeof encounter.data>;
         qc.setQueryData(["encounter", eid], row);
         const d = row.data as unknown as EncounterData;
         data.current = d;
         if (d.combat) setState(d.combat);
-        else if (storyOf(row.data)) void navigate(`/campaign/${id}/${assistedEarly ? "play" : "cockpit"}`);
+        else if (storyOf(row.data)) { if (embedded) void qc.invalidateQueries({ queryKey: ["encounters", id] }); else void navigate(`/campaign/${id}/${assistedEarly ? "play" : "cockpit"}`); }
         else setState(null);
       })
       .subscribe();
@@ -214,7 +223,8 @@ export default function Combat() {
     if (!leading || !battleMap || !state?.active) return;
     const tokens = tokensOf(battleMap.tokens);
     if (!tokens.some((t) => t.combatant === state.active && (t.moved || t.dash))) return;
-    void saveMapTokens(qc, id, battleMap, tokens.map((t) => (t.combatant === state.active ? { ...t, moved: 0, dash: false } : t)));
+    const who = state.active;
+    void saveMapTokens(qc, id, battleMap, (ts) => ts.map((t) => (t.combatant === who ? { ...t, moved: 0, dash: false } : t)));
   }, [state?.active, state?.round, battleMap?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [open, setOpen] = useState<string | null>(null);
@@ -403,14 +413,14 @@ export default function Combat() {
       if (r.error) throw new Error(r.error.message);
       if (battleMap) {
         const uids = new Set(state.combatants.map((c) => c.uid));
-        await saveMapTokens(qc, id, battleMap, tokensOf(battleMap.tokens).filter((t) => !t.combatant || !uids.has(t.combatant)));
+        await saveMapTokens(qc, id, battleMap, (ts) => ts.filter((t) => !t.combatant || !uids.has(t.combatant)));
       }
       if (story && won !== undefined) {
         if (!flow) throw new Error("The adventure's flow isn't loaded: resolve the scene in the cockpit by hand.");
         await saveFlow(qc, id, flow, (p) => endFight(flow, p, story, encounter.data!.name, won).progress);
       }
       await qc.invalidateQueries({ queryKey: ["encounters", id] });
-      if (story) { void navigate(`/campaign/${id}/${assisted ? "play" : "cockpit"}`); return; }
+      if (story) { if (!embedded) void navigate(`/campaign/${id}/${assisted ? "play" : "cockpit"}`); return; }
       setState(null);
       void qc.invalidateQueries({ queryKey: ["encounter", eid] });
     } catch (e) { setNote(`Couldn't end the fight: ${e instanceof Error ? e.message : String(e)}`); }
@@ -523,6 +533,8 @@ export default function Combat() {
   };
   const patchMap = (p: MapPatch) => {
     if (!battleMap) return;
+    // token moves join the map's save line (after a monster's move or the turn's reset, never under them)
+    if (Object.keys(p).length === 1 && p.tokens) { void saveMapTokens(qc, id, battleMap, p.tokens as MapToken[]).then((e) => { if (e) setNote(`Couldn't save the map: ${(e as { message: string }).message}`); }); return; }
     void qc.cancelQueries({ queryKey: ["campaign-maps", id] });
     qc.setQueryData<typeof maps.data>(["campaign-maps", id], (rows) => rows?.map((r) => (r.id === battleMap.id ? { ...r, ...p } as typeof r : r)));
     void supabase.from("campaign_maps").update(p as never).eq("id", battleMap.id).then(({ error }) => { if (error) setNote(`Couldn't save the map: ${error.message}`); });
@@ -546,8 +558,8 @@ export default function Combat() {
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-2xl font-semibold">Combat: {encounter.data.name}</h1>
-          <Link to={`/campaign/${id}/play`} className="text-sm text-accent hover:underline">Story</Link>
+          {embedded ? <h2 className="text-lg font-semibold">Combat: {encounter.data.name}</h2> : <h1 className="text-2xl font-semibold">Combat: {encounter.data.name}</h1>}
+          {!embedded && <Link to={`/campaign/${id}/play`} className="text-sm text-accent hover:underline">Story</Link>}
           <span className="ml-auto text-xs text-subtle">Run by another player's page ({others + 1} here): it follows live</span>
         </div>
         <Card>
@@ -555,7 +567,7 @@ export default function Combat() {
             <span className="text-lg font-semibold tabular-nums">{state.round ? `Round ${state.round}` : "Not started"}</span>
             {active && <span className="text-sm text-muted">· {active.name}'s turn</span>}
             {yours && <span className="ml-auto flex gap-2">
-              <Link to={`/character/${active!.character}/play`} className="text-sm text-accent hover:underline">Your sheet</Link>
+              {!embedded && <Link to={`/character/${active!.character}/play`} className="text-sm text-accent hover:underline">Your sheet</Link>}
               <Button onClick={() => void endTurn()}>End my turn</Button>
             </span>}
           </div>
@@ -563,7 +575,7 @@ export default function Combat() {
           {note && <p className="mt-2 text-sm text-sky-700 dark:text-sky-300" role="status">{note}</p>}
           {(state.log ?? []).length > 0 && (
             <ul className="mt-2 space-y-0.5 text-xs text-muted" aria-label="Combat log">
-              {state.log!.slice(-8).map((l, i) => <li key={i}>{l}</li>)}
+              {state.log!.slice(embedded ? -14 : -8).map((l, i) => <li key={i}>{l}</li>)}
             </ul>
           )}
         </Card>
@@ -584,8 +596,8 @@ export default function Combat() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h1 className="text-2xl font-semibold">Combat: {encounter.data.name}</h1>
-        <Link to={`/campaign/${id}/encounters`} className="text-sm text-accent hover:underline">Encounters</Link>
+        {embedded ? <h2 className="text-lg font-semibold">Combat: {encounter.data.name}</h2> : <h1 className="text-2xl font-semibold">Combat: {encounter.data.name}</h1>}
+        {!embedded && <Link to={`/campaign/${id}/encounters`} className="text-sm text-accent hover:underline">Encounters</Link>}
         <span className="ml-auto text-xs text-subtle">{others > 0 ? `${others} other player${others > 1 ? "s" : ""} following · ` : ""}{saved === "saving" ? "Saving…" : saved === "error" ? "Not saved" : "Saved"}</span>
       </div>
 
@@ -599,16 +611,16 @@ export default function Combat() {
                 <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} /> Pause monsters
               </label>
             )}
-            <Button variant="secondary" onClick={() => set(previousTurn)} disabled={!state.round}>Previous</Button>
-            <Button onClick={() => set((s) => nextTurn(!s.round && assisted ? rollPcInitiative(s) : s, cryptoRng))}>{state.round ? "Next turn" : "Start combat"}</Button>
-            <Button variant="ghost" title="Roll every monster's initiative again" onClick={() => set((s) => ({ ...s, combatants: s.combatants.map((c) => (c.kind === "monster" ? { ...c, init: 1 + Math.floor(cryptoRng() * 20) + c.dex } : c)) }))}>Reroll monsters</Button>
-            <Button variant="ghost" onClick={() => { if (confirm("End this combat? The order, hit points and notes are cleared.")) void endCombat(); }}>End combat</Button>
+            {!embedded && <Button variant="secondary" onClick={() => set(previousTurn)} disabled={!state.round}>Previous</Button>}
+            <Button onClick={() => set((s) => nextTurn(!s.round && assisted ? rollPcInitiative(s) : s, cryptoRng))}>{state.round ? (embedded && active?.kind === "pc" ? "End the turn" : "Next turn") : "Start combat"}</Button>
+            {!embedded && <Button variant="ghost" title="Roll every monster's initiative again" onClick={() => set((s) => ({ ...s, combatants: s.combatants.map((c) => (c.kind === "monster" ? { ...c, init: 1 + Math.floor(cryptoRng() * 20) + c.dex } : c)) }))}>Reroll monsters</Button>}
+            {!embedded && <Button variant="ghost" onClick={() => { if (confirm("End this combat? The order, hit points and notes are cleared.")) void endCombat(); }}>End combat</Button>}
           </span>
         </div>
         {note && <p className="mt-2 text-sm text-sky-700 dark:text-sky-300" role="status">{note}</p>}
         {(state.log ?? []).length > 0 && (
           <ul className="mt-2 space-y-0.5 text-xs text-muted" aria-label="Combat log">
-            {state.log!.slice(-6).map((l, i) => <li key={i}>{l}</li>)}
+            {state.log!.slice(embedded ? -14 : -6).map((l, i) => <li key={i}>{l}</li>)}
           </ul>
         )}
       </Card>
@@ -623,7 +635,9 @@ export default function Combat() {
       )}
       {assisted && state.round > 0 && active?.kind === "pc" && (
         <p className="rounded-md border border-accent/40 bg-accent/5 p-2 text-sm" role="status">
-          {active.name}'s turn: move your token on the map and act from your <Link className="text-accent hover:underline" to={`/character/${active.character}/play`}>sheet</Link> (attacks and spells on monsters land here), then press Next turn.
+          {embedded
+            ? <>{active.name}'s turn: move your token on the map below and act from the sheet beside this (attacks and spells on monsters land here and show in the log), then press End the turn.</>
+            : <>{active.name}'s turn: move your token on the map and act from your <Link className="text-accent hover:underline" to={`/character/${active.character}/play`}>sheet</Link> (attacks and spells on monsters land here), then press Next turn.</>}
         </p>
       )}
       {state.round > 0 && active && (
@@ -659,7 +673,7 @@ export default function Combat() {
         )}
       </Card>
 
-      <Card title="Add to the fight">
+      {!embedded && <Card title="Add to the fight">
         <div className="flex flex-wrap items-end gap-2">
           <Select label="Monster" aria-label="Monster to add" value={adding.monster} onChange={(e) => setAdding({ ...adding, monster: e.target.value })} className="max-w-xs">
             <option value="">— pick a monster —</option>
@@ -681,7 +695,7 @@ export default function Combat() {
             <Button variant="secondary" disabled={!adding.pc} onClick={() => { const p = party.get(adding.pc)!; set((s) => addCharacter(s, { id: adding.pc, name: p.name, dex: p.d.abilities.dex.mod, init: p.init })); setAdding({ ...adding, pc: "" }); }}>Add character</Button>
           </div>
         )}
-      </Card>
+      </Card>}
 
       {battleMap
         ? <MapView key={battleMap.id} m={battleMap} isDm diagonals={diagonals} patch={patchMap} collapseKey="combat-map" />

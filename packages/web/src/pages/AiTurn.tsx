@@ -32,12 +32,24 @@ export function battleMapOf(maps: MapRow[] | undefined, state: CombatState | nul
 }
 
 /** Write a map's tokens (shown at once, then saved). */
-export async function saveMapTokens(qc: QueryClient, campaignId: string, map: MapRow, tokens: MapToken[]) {
-  await qc.cancelQueries({ queryKey: ["campaign-maps", campaignId] });
-  qc.setQueryData<MapRow[]>(["campaign-maps", campaignId], (rows) => rows?.map((r) => (r.id === map.id ? { ...r, tokens: tokens as never } : r)));
-  const { error } = await supabase.from("campaign_maps").update({ tokens: tokens as never }).eq("id", map.id);
-  await qc.invalidateQueries({ queryKey: ["campaign-maps", campaignId] });
-  return error;
+// one map's token saves, one after another: each applies its change to the tokens as the last one left them (two saves
+// started from the same snapshot, e.g. the turn's movement reset and the monster's move, would undo each other)
+const tokenSaves = new Map<string, Promise<unknown>>();
+/** Save a map's tokens: a list, or a change to the latest tokens (safer: nothing else's save is lost). */
+export function saveMapTokens(qc: QueryClient, campaignId: string, map: MapRow, tokens: MapToken[] | ((current: MapToken[]) => MapToken[])) {
+  const run = async () => {
+    await qc.cancelQueries({ queryKey: ["campaign-maps", campaignId] });
+    const cur = qc.getQueryData<MapRow[]>(["campaign-maps", campaignId])?.find((r) => r.id === map.id);
+    const next = typeof tokens === "function" ? tokens(tokensOf(cur?.tokens ?? map.tokens)) : tokens;
+    qc.setQueryData<MapRow[]>(["campaign-maps", campaignId], (rows) => rows?.map((r) => (r.id === map.id ? { ...r, tokens: next as never } : r)));
+    const { error } = await supabase.from("campaign_maps").update({ tokens: next as never }).eq("id", map.id);
+    return error;
+  };
+  const p = (tokenSaves.get(map.id) ?? Promise.resolve()).then(run, run);
+  tokenSaves.set(map.id, p);
+  // refresh once the line is quiet
+  void p.catch(() => undefined).finally(() => { if (tokenSaves.get(map.id) === p) void qc.invalidateQueries({ queryKey: ["campaign-maps", campaignId] }); });
+  return p;
 }
 
 const bestAttack = (m: Monster) => Math.max(4, ...m.actions.map((e) => (e.attack?.damage ?? []).reduce((t, d) => t + d.average, 0)));
@@ -109,11 +121,15 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
   const [error, setError] = useState<string | null>(null);
   const token = map ? tokensOf(map.tokens).find((t) => t.combatant === active.uid) : undefined;
 
+  // the first plan of a turn is a fresh turn: its full movement (the tracker's reset of last turn's may still be saving)
+  const fresh = useRef(true);
   const think = () => {
     if (!map || !token) return;
     try {
       const g = gridOf(map.grid)!;
-      setPlan(planTurn({ grid: engineGrid(g, diagonals), units: unitsOf(map, state, byId, party), me: active.uid, monster, spent: active.spent, moved: token.moved ?? 0, leniency, tactics, casts: spells?.casts, ...(active.concentration ? { concentrating: active.concentration.name } : {}) }));
+      const moved = fresh.current ? 0 : token.moved ?? 0;
+      fresh.current = false;
+      setPlan(planTurn({ grid: engineGrid(g, diagonals), units: unitsOf(map, state, byId, party), me: active.uid, monster, spent: active.spent, moved, leniency, tactics, casts: spells?.casts, ...(active.concentration ? { concentrating: active.concentration.name } : {}) }));
       setError(null);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
@@ -144,8 +160,8 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
   const doIt = async (pick: TurnChoice) => {
     if (!plan) return;
     if (pick.move) {
-      const tokens = tokensOf(map.tokens).map((t) => (t.combatant === active.uid ? { ...t, x: pick.move!.to[0], y: pick.move!.to[1], moved: (t.moved ?? 0) + pick.move!.cost, ...(pick.move!.dash ? { dash: true } : {}) } : t));
-      const err = await saveMapTokens(qc, campaignId, map, tokens);
+      const mv = pick.move;
+      const err = await saveMapTokens(qc, campaignId, map, (ts) => ts.map((t) => (t.combatant === active.uid ? { ...t, x: mv.to[0], y: mv.to[1], moved: (t.moved ?? 0) + mv.cost, ...(mv.dash ? { dash: true } : {}) } : t)));
       if (err) return setError(`Couldn't move the token: ${err.message}`);
     }
     const castOf = (name: string) => spells?.casts.find((x) => x.entry.name === name);

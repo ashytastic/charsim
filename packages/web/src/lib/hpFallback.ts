@@ -60,7 +60,7 @@ export function useHpFallback(campaignId: string, opts: { enabled: boolean; cont
   });
   useEffect(() => {
     if (!opts.enabled) return;
-    const ch = supabase.channel(`hp-fallback:${campaignId}`)
+    const ch = supabase.channel(`hp-fallback:${campaignId}:${Math.random().toString(36).slice(2, 10)}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "character_hp_events", filter: `campaign_id=eq.${campaignId}` }, () => void qc.invalidateQueries({ queryKey: ["hp-fallback", campaignId] }))
       .subscribe();
     return () => { void supabase.removeChannel(ch); };

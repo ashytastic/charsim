@@ -53,7 +53,7 @@ export function useFlow(campaignId: string, flow: AdventureFlow | undefined) {
   // the other players' moves arrive live (assisted mode), and the DM's in another tab
   useEffect(() => {
     if (!flow) return;
-    const ch = supabase.channel(`flow:${campaignId}`)
+    const ch = supabase.channel(`flow:${campaignId}:${Math.random().toString(36).slice(2, 10)}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "campaign_flow", filter: `campaign_id=eq.${campaignId}` },
         (p) => { const row = p.new as { data?: unknown }; if (row?.data) qc.setQueryData(["flow", campaignId, flow.id], normalizeProgress(row.data, flow)); })
       .subscribe();
