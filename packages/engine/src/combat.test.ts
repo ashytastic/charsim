@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Monster } from "@cs/schema";
 import {
-  addCharacter, addLair, addMonsters, applyCombatEvent, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, foesStanding, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
+  addCharacter, addLair, addMonsters, applyCombatEvent, monsterTestBonus, rollMonsterTest, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, foesStanding, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
 } from "./combat.ts";
 import { mulberry32 } from "./generator.ts";
 
@@ -164,5 +164,28 @@ describe("combat tracker", () => {
     expect(applyCombatEvent(s, bo!.uid, { kind: "end-turn" }, ms, () => 0.5)).toBe(s);
     s = applyCombatEvent(s, ana!.uid, { kind: "end-turn" }, ms, () => 0.5);
     expect(s.active).toBe(bo!.uid);
+  });
+});
+
+describe("monster saves and checks from the tracker", () => {
+  const scout = { ...mon("scout", 14, 16, "3d8+3", 13), traits: [], actions: [], reactions: [], saves: { dex: 6 }, skills: { perception: 5 } } as unknown as Monster;
+  const c = addMonsters(newCombat(), [{ monster: "scout", count: 1 }], new Map([["scout", scout]]), mulberry32(1)).combatants[0]!;
+  it("printed save and skill bonuses, ability modifiers otherwise", () => {
+    expect(monsterTestBonus(scout, { kind: "save", ability: "dex" })).toBe(6);
+    expect(monsterTestBonus(scout, { kind: "save", ability: "str" })).toBe(0);
+    expect(monsterTestBonus(scout, { kind: "check", ability: "wis", skill: "perception" })).toBe(5);
+    expect(monsterTestBonus(scout, { kind: "check", ability: "dex", skill: "stealth" })).toBe(2);
+  });
+  it("rolls d20 + bonus; conditions fail saves or impose disadvantage; Bane comes off", () => {
+    const r = rollMonsterTest(c, scout, { kind: "save", ability: "dex" }, "normal", () => 0.5);
+    expect(r).toEqual({ total: 17, line: "Scout: Dexterity save 17 (d20 11 + 6)" });
+    expect(rollMonsterTest({ ...c, conditions: ["stunned"] }, scout, { kind: "save", ability: "dex" }, "normal", () => 0.5).total).toBe("fail");
+    expect(rollMonsterTest({ ...c, conditions: ["stunned"] }, scout, { kind: "save", ability: "wis" }, "normal", () => 0.5).total).toBe(11);
+    let i = 0; const seq = () => [0.9, 0.1][i++ % 2]!;
+    expect(rollMonsterTest({ ...c, conditions: ["poisoned"] }, scout, { kind: "check", ability: "wis", skill: "perception" }, "normal", seq).line).toBe("Scout: Perception (Wisdom) check 8 (d20 19/3 disadvantage + 5)");
+    i = 0;
+    expect(rollMonsterTest({ ...c, conditions: ["poisoned"] }, scout, { kind: "check", ability: "wis", skill: "perception" }, "advantage", seq).total).toBe(24);
+    const baned = { ...c, effects: [{ castUid: "x", name: "Bane", from: "Cleric", summary: "", dice: { die: "1d4", sign: -1 as const, on: ["save"] } }] };
+    expect(rollMonsterTest(baned, scout, { kind: "save", ability: "dex" }, "normal", () => 0.5).line).toBe("Scout: Dexterity save 14 (d20 11 + 6 − 3 (Bane))");
   });
 });

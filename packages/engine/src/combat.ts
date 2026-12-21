@@ -327,3 +327,41 @@ export function applyCombatEvent(state: CombatState, target: string, ev: CombatE
   const r = applyHpEvent(c, c.monster ? monsters.get(c.monster) : undefined, ev, rng);
   return logged(updateCombatant(state, c.uid, () => r.c), r.lines.map((l) => `${from} → ${l}`));
 }
+
+/** A monster's saving throw, ability check or skill check, rolled by the tracker. */
+export type MonsterTest = { kind: "save" | "check"; ability: Ability; skill?: string };
+const SKILL_ABILITY_OF: Record<string, Ability> = {
+  athletics: "str", acrobatics: "dex", "sleight-of-hand": "dex", stealth: "dex", arcana: "int", history: "int", investigation: "int", nature: "int",
+  religion: "int", "animal-handling": "wis", insight: "wis", medicine: "wis", perception: "wis", survival: "wis", deception: "cha",
+  intimidation: "cha", performance: "cha", persuasion: "cha",
+};
+export const skillAbility = (skill: string): Ability => SKILL_ABILITY_OF[skill] ?? "wis";
+/** The bonus for a test: a save's printed bonus, a skill's printed bonus, otherwise the ability modifier. */
+export function monsterTestBonus(m: Monster, t: MonsterTest): number {
+  if (t.kind === "save") return m.saves[t.ability] ?? mod(m.abilities[t.ability]);
+  const printed = t.skill ? (m.skills as Record<string, number | undefined>)[t.skill] : undefined;
+  return printed ?? mod(m.abilities[t.skill ? skillAbility(t.skill) : t.ability]);
+}
+/**
+ * Roll it, with what its conditions do (PHB appendix A): paralyzed, petrified, stunned and unconscious fail Strength and
+ * Dexterity saves; restrained has disadvantage on Dexterity saves; poisoned and frightened on ability checks.
+ * Player buffs and debuffs with dice on saves or checks (Bless, Bane, Guidance) are added.
+ */
+export function rollMonsterTest(c: Combatant, m: Monster, t: MonsterTest, mode: "normal" | "advantage" | "disadvantage", rng: Rng): { total: number | "fail"; line: string } {
+  const ability = t.skill ? skillAbility(t.skill) : t.ability;
+  const what = t.kind === "save" ? `${ABILITY_LONG[t.ability]} save` : t.skill ? `${t.skill.split("-").map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ")} (${ABILITY_LONG[ability]}) check` : `${ABILITY_LONG[ability]} check`;
+  const has = (k: string) => c.conditions.includes(k);
+  if (t.kind === "save" && (t.ability === "str" || t.ability === "dex") && ["paralyzed", "petrified", "stunned", "unconscious"].some(has)) {
+    return { total: "fail", line: `${c.name}: ${what} fails (${["paralyzed", "petrified", "stunned", "unconscious"].find(has)})` };
+  }
+  const dis = (t.kind === "save" && t.ability === "dex" && has("restrained")) || (t.kind === "check" && (has("poisoned") || has("frightened")));
+  const adv = mode === "advantage", disadv = mode === "disadvantage" || dis;
+  const net = adv && disadv ? "normal" : adv ? "advantage" : disadv ? "disadvantage" : "normal";
+  const a = rollDice("d20", rng), b = net === "normal" ? a : rollDice("d20", rng);
+  const d20 = net === "advantage" ? Math.max(a, b) : net === "disadvantage" ? Math.min(a, b) : a;
+  const bonus = monsterTestBonus(m, t);
+  const extra = effectDice(c, t.kind, rng);
+  const total = d20 + bonus + extra.total;
+  const dice = net === "normal" ? `d20 ${d20}` : `d20 ${a}/${b} ${net}`;
+  return { total, line: `${c.name}: ${what} ${total} (${dice}${bonus ? ` ${bonus < 0 ? "−" : "+"} ${Math.abs(bonus)}` : ""}${extra.text})${d20 === 20 ? ", natural 20" : d20 === 1 ? ", natural 1" : ""}` };
+}

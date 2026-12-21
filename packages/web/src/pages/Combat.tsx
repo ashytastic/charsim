@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  normalizeSettings, fateTriggers, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
+  normalizeSettings, fateTriggers, monsterTestBonus, rollMonsterTest, skillAbility, type MonsterTest, ABILITIES, SKILLS, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, endFight, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
   castOptions, parseCasting, planLegendary, spellIndex, tacticsFor, type MonsterCasting, type SpellCast,
 } from "@cs/engine";
@@ -605,7 +605,8 @@ export default function Combat() {
                 <Row key={c.uid} c={c} pc={pc} m={m} active={c.uid === state.active} open={open === c.uid} toggle={() => setOpen(open === c.uid ? null : c.uid)}
                   pendingHp={pendingFor(c.character)} set={(fn) => set((s) => updateCombatant(s, c.uid, fn))} remove={() => set((s) => removeCombatant(s, c.uid))}
                   sendHp={(kind, n, type) => void sendHp(c, kind, n, type)} sheet={c.character ? `/character/${c.character}/play` : undefined}
-                  roll={(e, mode, cost, opts) => roll(c, e, mode, cost, opts)} />
+                  roll={(e, mode, cost, opts) => roll(c, e, mode, cost, opts)}
+                  test={(t, mode) => { if (!m) return; const r = rollMonsterTest(c, m, t, mode, cryptoRng); setNote(r.line); set((s) => ({ ...s, log: [...(s.log ?? []), r.line].slice(-50) })); }} />
               );
             })}
           </ul>
@@ -708,6 +709,39 @@ function MonsterActions({ c, m, roll, set }: { c: Combatant; m: Monster; roll: (
 }
 
 /** A rolled monster attack or save, sent to the characters it targets. */
+/** A monster's saving throws and ability checks, rolled here into the combat log (with its conditions and buffs). */
+function MonsterTests({ c, m, test }: { c: Combatant; m: Monster; test: (t: MonsterTest, mode: RollMode) => void }) {
+  const [mode, setMode] = useState<RollMode>("normal");
+  const [skill, setSkill] = useState("");
+  const btn = (t: MonsterTest, label: string) => (
+    <Button key={label} variant="secondary" className="px-1.5 py-0.5 text-xs tabular-nums" aria-label={`${c.name}: ${label}`} onClick={() => test(t, mode)}>
+      {label.replace(/ (save|check)$/, "")} {signed(monsterTestBonus(m, t))}
+    </Button>
+  );
+  const printed = Object.keys(m.skills ?? {});
+  return (
+    <div className="mt-2 space-y-1.5 rounded-md border border-line p-2 text-xs" aria-label={`Saves and checks of ${c.name}`}>
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="w-14 text-subtle">Saves</span>
+        {ABILITIES.map((a) => btn({ kind: "save", ability: a }, `${ABILITY_SHORT[a]} save`))}
+        <select aria-label={`Roll mode for ${c.name}'s saves and checks`} value={mode} onChange={(e) => setMode(e.target.value as RollMode)} className="ml-auto rounded-md border border-line bg-surface px-1 py-0.5">
+          <option value="normal">normal</option><option value="advantage">advantage</option><option value="disadvantage">disadvantage</option>
+        </select>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="w-14 text-subtle">Checks</span>
+        {ABILITIES.map((a) => btn({ kind: "check", ability: a }, `${ABILITY_SHORT[a]} check`))}
+        {printed.map((k) => btn({ kind: "check", ability: skillAbility(k), skill: k }, `${titleCase(k)} check`))}
+        <select aria-label={`Another skill check for ${c.name}`} value={skill} onChange={(e) => { const k = e.target.value; if (k) test({ kind: "check", ability: skillAbility(k), skill: k }, mode); setSkill(""); }} className="rounded-md border border-line bg-surface px-1 py-0.5">
+          <option value="">other skill…</option>
+          {SKILLS.filter((k) => !printed.includes(k)).map((k) => <option key={k} value={k}>{titleCase(k)} {signed(monsterTestBonus(m, { kind: "check", ability: skillAbility(k), skill: k }))}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+const ABILITY_SHORT = { str: "Str", dex: "Dex", con: "Con", int: "Int", wis: "Wis", cha: "Cha" } as const;
+
 function RollRow({ r, targets, send, rider, dismiss }: {
   r: Roll; targets: Combatant[]; send: (uids: string[]) => void; rider?: (target?: string) => void; dismiss: () => void;
 }) {
@@ -753,10 +787,11 @@ function RollRow({ r, targets, send, rider, dismiss }: {
   );
 }
 
-function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, sheet, roll }: {
+function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, sheet, roll, test }: {
   c: Combatant; pc?: PcView; m?: Monster; active: boolean; open: boolean; toggle: () => void;
   pendingHp: number; set: (fn: (c: Combatant) => Combatant) => void; remove: () => void; sendHp: (kind: "damage" | "healing", n: number, type?: string) => void; sheet?: string;
   roll: (e: StatEntry, mode: RollMode, cost?: number, opts?: RollOpts) => void;
+  test: (t: MonsterTest, mode: RollMode) => void;
 }) {
   const [rounds, setRounds] = useState("");
   const [amt, setAmt] = useState("");
@@ -851,6 +886,7 @@ function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, s
           className="min-w-32 flex-1 rounded-md border border-line bg-surface px-1.5 py-0.5" />
       </div>
       {open && m && <MonsterActions c={c} m={m} roll={roll} set={set} />}
+      {open && m && <MonsterTests c={c} m={m} test={test} />}
       {open && m && <MonsterCard m={m} />}
     </li>
   );
