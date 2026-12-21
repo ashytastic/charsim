@@ -10,12 +10,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   approachOptions, areaGroups, derive, fightStart, foeProfile, goTo, isAreaKey, learnApproach, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, outcomeText,
   proposals, rollApproach, rollNotice, sceneForArea, sceneOf, settleWithoutFight, SKILLS, warningText, ambushText,
+  customApproach, guessApproach, ideaOutcomeText, parseWriterApproach, rememberIdea, writerApproachPrompt,
   type Approach, type ApproachId, type ApproachOutcome, type ApproachPc, type ApproachWeights, type FlowProgress, type Proposal,
 } from "@cs/engine";
 import { cryptoRng } from "../lib/dice";
 import { ApproachDeck } from "../components/ApproachDeck";
 import { hordeTry, instructPrompt, sentences } from "../lib/horde";
-import type { AdventureFlow } from "@cs/schema";
+import type { AdventureFlow, Skill } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useFlow } from "../lib/flow";
 import { useAdventures, useCampaignContent, useCollection, useMonsters } from "../lib/content";
@@ -120,7 +121,8 @@ export default function Play() {
   const foeOf = (a: AdventureArea) => foeProfile(areaGroups(a.groups).flatMap((g) => { const m = byId.get(g.monster); return m ? [{ monster: m, count: g.count }] : []; }), Math.max(1, pcs.length));
   const apFoe = apArea ? foeOf(apArea) : undefined;
   const weights = Object.fromEntries(Object.entries(p.weights).filter(([k]) => k.startsWith("approach:")).map(([k, v]) => [k.slice(9), v])) as ApproachWeights;
-  const apOptions = apFoe && ap ? approachOptions(apFoe, pcs, ap.tried, weights) : [];
+  const apOptions = apFoe && ap ? approachOptions(apFoe, pcs, ap.tried, weights, p.learned ?? []) : [];
+  const apCustom = apFoe && ap?.stage === "custom" && ap.custom ? customApproach(ap.custom.proposal, apFoe, pcs, ap.custom.dc) : undefined;
   const fight = (a: AdventureArea, o?: ApproachOutcome) => run(async () => {
     const start = o ? fightStart(o, settings.leniency) : undefined;
     const res = await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: party.map((c) => c.id), ...(start ? { start } : {}) });
@@ -144,19 +146,22 @@ export default function Play() {
     if (a.id === "fight") { await prog.save((cur) => ({ ...cur, weights: learned(cur, shown, "fight") })); return fight(apArea); }
     const r = rollApproach(a, pcs, cryptoRng);
     const outcomes = r.success ? a.success : [a.failure ?? "fight"];
-    const text = outcomes.length > 1 ? `${a.title}: it works. ${outcomes.includes("slip-past") ? "Nobody has seen you. Slip past, or strike first?" : ""}` : outcomeText(outcomes[0]!, apFoe);
+    const c = a.custom, own = c ? (r.success ? c.successText : c.failureText) : undefined;
+    // a player's idea: the engine's own words for it, or the writer's (then marked AI-written, next to ours)
+    const text = outcomes.length > 1 ? `${a.title}: it works. ${outcomes.includes("slip-past") ? "Nobody has seen you. Slip past, or strike first?" : ""}` : own && c?.by === "engine" ? own : c ? ideaOutcomeText(outcomes[0]!, apFoe) : outcomeText(outcomes[0]!, apFoe);
+    const told = own && c?.by === "writer" ? { text: own, ...(c.model ? { model: c.model } : {}) } : undefined;
     await prog.save(withAp((cur, st) => ({
-      ...cur, weights: learned(cur, shown, a.id),
+      ...cur, weights: learned(cur, [...shown, ...(c ? [a.id] : [])], a.id), ...(c ? { learned: rememberIdea(cur.learned ?? [], c) } : {}),
       log: [...cur.log, { at: new Date().toISOString(), text: `${a.title} (${apArea.name}): ${r.success ? "success" : "failure"}` }].slice(-200),
-      approach: { ...st, stage: "result", tried: [...st.tried, a.id], result: { approach: a.id, title: a.title, ...(a.skill ? { skill: a.skill } : {}), ...(a.dc !== undefined ? { dc: a.dc } : {}), rolls: r.rolls, success: r.success, outcomes, text } },
+      approach: { ...st, stage: "result", tried: [...st.tried, a.id], result: { approach: a.id, title: a.title, ...(a.skill ? { skill: a.skill } : {}), ...(a.dc !== undefined ? { dc: a.dc } : {}), rolls: r.rolls, success: r.success, outcomes, text, ...(told ? { ai: told } : {}) } }, custom: undefined,
     })));
     // the AI writer tells it (game state only); it lands on the card if the card is still up
-    if (settings.horde) {
+    if (settings.horde && !told) {
       const at = ap!.at, who = r.rolls.map((x) => x.name).join(" and ") || "the party";
       void hordeTry({
         label: "Telling what happened", maxLength: 90, stop: ["\n\n", "###", "\n#"],
         prompt: instructPrompt(
-          "You are the narrator of a fantasy tabletop game. Write in second person, present tense, one or two vivid sentences. Describe only what is given: add no new creatures, numbers, items or events, and no game terms.",
+          "You are the narrator of a fantasy tabletop game. Write in second person, present tense, one or two vivid sentences. Describe only what is given: add no new creatures, numbers, items or events, and no game terms. Refer to characters by name or as you, never as he or she.",
           `Scene: ${apArea.name}. Foes: ${apFoe.count} hidden nearby (${[...new Set(apFoe.names)].map((n) => n.toLowerCase()).join(", ")}).\nThe party tries to ${a.title.toLowerCase()} (${who} ${a.group ? "lead" : "leads"} it). It ${r.success ? "works" : "fails"}.\nWhat happens: ${text}`),
       }).then((g) => {
         const words = g ? sentences(g.text, 2).slice(0, 400) : "";
@@ -176,7 +181,31 @@ export default function Play() {
     if (o === "flee") return settle(apArea, "scared off");
     return fight(apArea, o);
   };
-  const againChoose = () => apFoe && run(() => prog.save(withAp((cur, st) => ({ ...cur, approach: { ...st, stage: "choose", ...(st.result?.outcomes[0] === "reveal" ? { known: outcomeText("reveal", apFoe) } : {}) } }))));
+  const againChoose = () => apFoe && run(() => prog.save(withAp((cur, st) => ({ ...cur, approach: { ...st, stage: "choose", custom: undefined, ...(st.stage === "result" && st.result?.outcomes[0] === "reveal" ? { known: outcomeText("reveal", apFoe) } : {}) } }))));
+  // "Something else…": the engine's reading at once; the writer's (checked against the catalogue) when it comes
+  const me = party.find((c) => c.owner_id === profile.data?.id)?.name ?? profile.data?.display_name ?? "Someone";
+  const propose = (idea: string) => apArea && apFoe && run(async () => {
+    const guess = guessApproach(idea, apFoe, p.learned ?? []);
+    const at = ap!.at;
+    const writer = settings.horde && guess.uses === 0; // something learned needs no second opinion
+    await prog.save(withAp((cur, st) => ({ ...cur, approach: { ...st, stage: "custom", custom: { idea, by: me, proposal: guess, dc: customApproach(guess, apFoe, pcs).dc!, ...(writer ? { pending: true } : {}) } } })));
+    if (!writer) return;
+    const q = writerApproachPrompt(idea, apFoe, apArea.name, pcs);
+    void hordeTry({ label: "Weighing your idea", maxLength: 220, temperature: 0.5, stop: ["\n\n\n", "###"], prompt: instructPrompt(q.system, q.task) }).then((g) => {
+      const parsed = g ? parseWriterApproach(g.text, guess, apFoe) : null;
+      void prog.save((cur) => {
+        const st = cur.approach;
+        if (!st || st.at !== at || st.stage !== "custom" || st.custom?.proposal.id !== guess.id) return cur;
+        return { ...cur, approach: { ...st, custom: { ...st.custom, pending: false, ...(parsed ? { proposal: { ...parsed.c, ...(g?.model ? { model: g.model } : {}) }, dc: parsed.dc } : {}) } } };
+      });
+    });
+  });
+  const setSkill = (k: Skill) => apFoe && run(() => prog.save(withAp((cur, st) => {
+    if (!st.custom) return cur;
+    const proposal = { ...st.custom.proposal, skill: k, ...(k === "stealth" ? { group: true } : {}) };
+    if (k !== "stealth") delete proposal.group;
+    return { ...cur, approach: { ...st, custom: { ...st.custom, proposal, dc: customApproach(proposal, apFoe, pcs).dc! } } };
+  })));
   const closeDeck = () => run(() => prog.save((cur) => ({ ...cur, approach: undefined })));
   const others = loc ? loc.scenes.filter((s) => s.key !== sc?.key) : [];
   const linked = new Set([...(sc?.links ?? []), ...(loc && sc && sc.links.length < 2 ? nearOnMap(loc, sc.key, 2) : [])]);
@@ -209,7 +238,7 @@ export default function Play() {
 
       {ap && apArea && apFoe && (
         <ApproachDeck title={apArea.name} st={ap} options={apOptions} pcs={pcs} busy={busy}
-          noticeRoll={() => void noticeRoll()} pick={(a) => void pickApproach(a)} choose={(o) => void chooseOutcome(o)} again={() => void againChoose()} close={() => void closeDeck()} />
+          noticeRoll={() => void noticeRoll()} pick={(a) => void pickApproach(a)} propose={(i) => void propose(i)} custom={apCustom} setSkill={(k) => void setSkill(k)} writer={settings.horde} choose={(o) => void chooseOutcome(o)} again={() => void againChoose()} close={() => void closeDeck()} />
       )}
 
       {areas.length > 0 && (

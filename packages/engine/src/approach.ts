@@ -28,7 +28,7 @@ export type FoeProfile = {
 /** A party member as the approaches see them: the numbers from derive(). */
 export type ApproachPc = { id: string; name: string; skills: Record<Skill, number>; passive: number };
 
-export type ApproachId = "investigate" | "sneak" | "intimidate" | "fight";
+export type ApproachId = "investigate" | "sneak" | "intimidate" | "fight" | `custom:${string}`;
 /** The fixed effects an approach can have. */
 export type ApproachOutcome = "reveal" | "nothing" | "slip-past" | "strike-first" | "ambushed" | "ambushed-hyped" | "flee" | "fight";
 export type Approach = {
@@ -40,6 +40,8 @@ export type Approach = {
   success: ApproachOutcome[]; failure?: ApproachOutcome;
   /** Chance the roll succeeds (for the card's hint and the engine's ordering). */
   chance?: number;
+  /** A player's own idea (learned, or just proposed): its own words for the results. */
+  custom?: CustomApproach;
 };
 /** What a fight started after an approach begins with (encounters.data.approach). */
 export type FightStart = { surprise?: "foes" | "party"; edge?: boolean; note?: string };
@@ -80,10 +82,10 @@ function groupChance(chances: number[]): number {
 }
 
 /** Weights the engine learned for each approach (campaign settings "approaches"): picked ones rise. */
-export type ApproachWeights = Partial<Record<ApproachId, number>>;
+export type ApproachWeights = Record<string, number>;
 
 /** The approaches open to the party now, best first (odds, the situation, and what the party tends to pick). */
-export function approachOptions(foe: FoeProfile, pcs: ApproachPc[], tried: ApproachId[] = [], w: ApproachWeights = {}): Approach[] {
+export function approachOptions(foe: FoeProfile, pcs: ApproachPc[], tried: ApproachId[] = [], w: ApproachWeights = {}, learned: CustomApproach[] = []): Approach[] {
   if (!pcs.length) return [];
   const out: Approach[] = [];
   const look = best(pcs, "investigation");
@@ -101,6 +103,10 @@ export function approachOptions(foe: FoeProfile, pcs: ApproachPc[], tried: Appro
   });
   // looking first is worth more when there's a lot to learn; leaving is worth more against many foes
   const value = (a: Approach) => (a.chance ?? 0.5) * (a.id === "investigate" ? 0.8 + Math.min(0.6, foe.count * 0.1) : a.id === "sneak" ? 1 : 1.1) + (w[a.id] ?? 0);
+  // ideas the party had before against this kind of foe: up to two, the most used first
+  const mine = learned.filter((c) => c.kind === foe.kind && !tried.includes(`custom:${c.id}`) && (c.success !== "flee" || !foe.fearless))
+    .sort((a, b) => (b.uses + (w[`custom:${b.id}`] ?? 0)) - (a.uses + (w[`custom:${a.id}`] ?? 0))).slice(0, 2);
+  for (const c of mine) out.push(customApproach(c, foe, pcs));
   out.sort((a, b) => value(b) - value(a));
   return [...out, { id: "fight", title: "Fight", blurb: "No tricks: meet them head on.", success: ["fight"] }];
 }
@@ -136,7 +142,7 @@ export function fightStart(outcome: ApproachOutcome, leniency: "off" | "gentle" 
 }
 
 /** The party picked `picked` from `shown`: it rises a little, the ones passed over fall a little (±2). */
-export function learnApproach(w: ApproachWeights, shown: ApproachId[], picked: ApproachId): ApproachWeights {
+export function learnApproach(w: ApproachWeights, shown: string[], picked: string): ApproachWeights {
   const out: ApproachWeights = { ...w };
   for (const id of shown) {
     if (id === "fight") continue;
@@ -176,4 +182,151 @@ export function outcomeText(outcome: ApproachOutcome, foe: FoeProfile): string {
     case "flee": return `${foe.count === 1 ? "It breaks" : "They break"} and run. The way is yours.`;
     case "fight": return "You meet them head on.";
   }
+}
+
+// ---------------------------------------------------------------- the party's own ideas ("Something else…")
+
+/** What a success may do, and what a failure may do: the same fixed catalogue as the stock cards. */
+export const SUCCESS_OUTCOMES = ["reveal", "slip-past", "strike-first", "flee"] as const satisfies ApproachOutcome[];
+export const FAILURE_OUTCOMES = ["nothing", "ambushed", "ambushed-hyped", "fight"] as const satisfies ApproachOutcome[];
+export type SuccessOutcome = (typeof SUCCESS_OUTCOMES)[number];
+export type FailureOutcome = (typeof FAILURE_OUTCOMES)[number];
+/** Short words for the card: what each result does. */
+export const OUTCOME_LABEL: Record<ApproachOutcome, string> = {
+  reveal: "you learn where they are", nothing: "nothing comes of it", "slip-past": "you get past without a fight", "strike-first": "you catch them by surprise",
+  ambushed: "they ambush you", "ambushed-hyped": "they attack, fired up", flee: "they flee", fight: "it comes to a fight",
+};
+
+/** An idea of the party's, made into a roll; kept (FlowProgress.learned) and offered again against the same kind of foe. */
+export type CustomApproach = {
+  id: string;
+  /** The players' words. */
+  idea: string;
+  title: string; skill: Skill; group?: boolean;
+  success: SuccessOutcome; failure: FailureOutcome;
+  successText?: string; failureText?: string;
+  kind: FoeKind;
+  /** Who made the idea into a roll: the engine's own rules, or the AI writer (checked against the catalogue). */
+  by: "engine" | "writer";
+  model?: string;
+  /** Times the party went for it. */
+  uses: number;
+};
+
+/** The difficulty the engine sets by what a success would do; a writer's DC may move it by 3 at most. */
+export function baseDc(success: SuccessOutcome, skill: Skill, foe: FoeProfile): number {
+  switch (success) {
+    case "reveal": return 10 + foe.stealth;
+    case "slip-past": return skill === "stealth" ? foe.passive : Math.max(foe.passive, foe.nerve - 1);
+    case "strike-first": return foe.passive + 2;
+    case "flee": return foe.nerve;
+  }
+}
+const clampDc = (dc: number, base: number) => Math.max(5, Math.min(30, Math.max(base - 3, Math.min(base + 3, Math.round(dc)))));
+
+type Rule = { re: RegExp; skill: Skill; title: string; success: SuccessOutcome; failure: FailureOutcome; ok: string; bad: string; only?: FoeKind[]; group?: boolean };
+/** The engine's own reading of an idea, by its words (first match wins). */
+const RULES: Rule[] = [
+  { re: /\b(pray|holy|divine|sacred|blessing|turn(ing)? (the )?undead)/, only: ["undead", "fiend"], skill: "religion", title: "Call on the divine", success: "flee", failure: "ambushed-hyped", ok: "Holy words ring out, and they shrink back and flee.", bad: "Your words ring hollow. They come on, emboldened." },
+  { re: /\b(food|meat|feed|bait|soothe|calm|tame|whistle)/, only: ["beast"], skill: "animal-handling", title: "Calm the beasts", success: "flee", failure: "ambushed", ok: "They sniff, lose interest, and slink away.", bad: "They're not fooled, and they're hungry." },
+  { re: /\b(lie|lying|trick|bluff|disguis|pretend|decoy|distract|lure|fake|feint|throw (a |some )?(rock|stone|pebble))/, skill: "deception", title: "Trick them", success: "slip-past", failure: "ambushed", ok: "They fall for it and look the other way while you pass.", bad: "They see through it, and come for you." },
+  { re: /\b(talk|parley|negotiat|persuad|reason|bribe|offer|trade|gold|coins?|deal|surrender|peace|friend)/, skill: "persuasion", title: "Talk your way past", success: "slip-past", failure: "fight", ok: "After some haggling, they let you through.", bad: "Talk gets you nowhere. Weapons come out." },
+  { re: /\b(illusion|spell|magic|arcane|cantrip|conjur)/, skill: "arcana", title: "A trick of magic", success: "slip-past", failure: "ambushed", ok: "Your magic draws their eyes away, and you pass unseen.", bad: "The magic fizzles, and every head turns your way." },
+  { re: /\b(scare|shout|roar|threat|intimidat|taunt|yell|frighten|warn)/, skill: "intimidation", title: "Scare them off", success: "flee", failure: "ambushed-hyped", ok: "They lose their nerve and run.", bad: "They jeer at you, and attack, fired up." },
+  { re: /\b(climb|tree|jump|leap|swing|push|roll|boulder|cart|log|charge|rush|drop on|tackle|collapse)/, skill: "athletics", title: "A bold move", success: "strike-first", failure: "ambushed", ok: "It works: they're thrown into confusion before they can act.", bad: "It goes wrong, and they're on you." },
+  { re: /\b(sneak|hide|creep|quiet|shadows?|around|bypass|avoid|tiptoe|crawl)/, skill: "stealth", group: true, title: "Find another way", success: "slip-past", failure: "ambushed", ok: "You find a way round, unseen.", bad: "A misstep gives you away." },
+  { re: /\b(look|scout|search|study|track|listen|peek|spy|observe|watch|count)/, skill: "perception", title: "Scout ahead", success: "reveal", failure: "nothing", ok: "You get a good look at them.", bad: "You can't make anything out." },
+  { re: /\b(trap|snare|tripwire|ambush them|set up|lay in wait|wait for them)/, skill: "survival", title: "Turn the tables", success: "strike-first", failure: "ambushed", ok: "They walk right into it.", bad: "They spot your trap, and you." },
+];
+const STOP = new Set(["the", "and", "them", "they", "with", "into", "then", "that", "this", "their", "from", "over", "some", "while", "what", "when", "where", "will", "would", "could", "should", "just", "have", "about", "our", "your", "you", "we", "us", "a", "an", "to", "of", "at", "on", "in", "it", "is", "be", "by", "or", "so", "up", "out", "try", "let", "lets", "let's"]);
+export const ideaWords = (s: string) => [...new Set(s.toLowerCase().replace(/[^a-z\s']/g, " ").split(/\s+/).map((w) => w.replace(/'s$|s$/, "")).filter((w) => w.length >= 3 && !STOP.has(w)))];
+/** A learned idea close enough to this one: most of the shorter one's words shared. */
+export function sameIdea(a: string, b: string): boolean {
+  const x = ideaWords(a), y = new Set(ideaWords(b));
+  const shared = x.filter((w) => y.has(w)).length;
+  return shared >= 2 || (shared >= 1 && shared >= Math.min(x.length, y.size) * 0.6);
+}
+
+/** The engine's own answer to an idea, at once: something learned, else its rules, else a plain test of nerve and skill. */
+export function guessApproach(idea: string, foe: FoeProfile, learned: CustomApproach[] = []): CustomApproach {
+  const known = learned.find((c) => c.kind === foe.kind && sameIdea(idea, c.idea));
+  if (known) return { ...known, idea };
+  const text = idea.toLowerCase();
+  const r = RULES.find((x) => x.re.test(text) && (!x.only || x.only.includes(foe.kind))) ?? { skill: "athletics" as Skill, title: "Your own plan", success: "strike-first" as const, failure: "ambushed" as const, ok: "", bad: "" };
+  return {
+    id: Math.random().toString(36).slice(2, 10), idea, title: r.title, skill: r.skill, ...("group" in r && r.group ? { group: true } : {}), success: r.success, failure: r.failure,
+    ...(r.ok ? { successText: r.ok, failureText: r.bad } : {}), kind: foe.kind, by: "engine", uses: 0,
+  };
+}
+/** An idea as a card: the DC from the foes, the odds from the party. */
+export function customApproach(c: CustomApproach, foe: FoeProfile, pcs: ApproachPc[], dc?: number): Approach {
+  const base = baseDc(c.success, c.skill, foe);
+  const d = dc === undefined ? base : clampDc(dc, base);
+  const chance = c.group ? groupChance(pcs.map((p) => chanceOf(p.skills[c.skill], d))) : chanceOf(best(pcs, c.skill).skills[c.skill], d);
+  return { id: `custom:${c.id}`, title: c.title, blurb: `“${c.idea}”`, skill: c.skill, ...(c.group ? { group: true } : {}), dc: d, success: [c.success], failure: c.failure, chance, custom: c };
+}
+
+/** What the AI writer is asked: the idea and the scene as game state, and the catalogue to answer from (JSON). */
+export function writerApproachPrompt(idea: string, foe: FoeProfile, scene: string, pcs: ApproachPc[]): { system: string; task: string } {
+  return {
+    system: "You are the referee of a fantasy tabletop game. Players describe what they try; you decide which skill they roll and what success and failure lead to, choosing only from the given lists. Answer with one JSON object and nothing else. Refer to characters by name or as \"you\", never as he or she.",
+    task: [
+      `Scene: ${scene}. Hidden foes: ${foe.count} (${[...new Set(foe.names)].map((n) => n.toLowerCase()).join(", ")}). The party: ${pcs.map((p) => p.name).join(", ")}.`,
+      `The players' idea: "${idea.replace(/"/g, "'")}"`,
+      `skill: one of ${SKILLS_LIST.join(", ")}.`,
+      `success: one of ${SUCCESS_OUTCOMES.map((o) => `"${o}" (${OUTCOME_LABEL[o]})`).join(", ")}.`,
+      `failure: one of ${FAILURE_OUTCOMES.map((o) => `"${o}" (${OUTCOME_LABEL[o]})`).join(", ")}.`,
+      "difficulty: \"easy\", \"medium\" or \"hard\" for this idea against these foes.",
+      "title: 2 to 4 words naming the approach. success_text and failure_text: one short sentence each, second person, describing that result; add no new creatures or items.",
+      'Example: {"title": "Roll the cart", "skill": "athletics", "difficulty": "medium", "success": "strike-first", "failure": "ambushed", "success_text": "The cart crashes into them and scatters their line.", "failure_text": "The cart sticks in the mud, and they spot you."}',
+    ].join("\n"),
+  };
+}
+const SKILLS_LIST: Skill[] = ["acrobatics", "animal-handling", "arcana", "athletics", "deception", "history", "insight", "intimidation", "investigation", "medicine", "nature", "perception", "performance", "persuasion", "religion", "sleight-of-hand", "stealth", "survival"];
+const one = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().replace(/^["']|["']$/g, "").slice(0, max) : "");
+/**
+ * The writer's answer, checked: the first JSON object in it, a skill and outcomes from the catalogue only (anything
+ * else: null, the engine's answer stands). Difficulty moves the engine's DC by 3 at most.
+ */
+export function parseWriterApproach(raw: string, base: CustomApproach, foe: FoeProfile): { c: CustomApproach; dc: number } | null {
+  const m = raw.match(/\{[\s\S]*?\}/);
+  if (!m) return null;
+  let j: Record<string, unknown>;
+  try { j = JSON.parse(m[0].replace(/[\u201c\u201d]/g, '"').replace(/,\s*\}/, "}")) as Record<string, unknown>; } catch { return null; }
+  const skill = one(j.skill, 30).toLowerCase().replace(/\s+/g, "-") as Skill;
+  const success = one(j.success, 20).toLowerCase() as SuccessOutcome, failure = one(j.failure, 20).toLowerCase() as FailureOutcome;
+  if (!SKILLS_LIST.includes(skill) || !SUCCESS_OUTCOMES.includes(success) || !FAILURE_OUTCOMES.includes(failure)) return null;
+  if (success === "flee" && foe.fearless) return null;
+  const title = one(j.title, 40) || base.title;
+  const c: CustomApproach = {
+    ...base, title: title[0]!.toUpperCase() + title.slice(1), skill, success, failure, by: "writer",
+    ...(skill === "stealth" ? { group: true } : { group: undefined }),
+    successText: one(j.success_text, 220) || undefined, failureText: one(j.failure_text, 220) || undefined,
+  };
+  if (!c.group) delete c.group;
+  if (!c.successText) delete c.successText;
+  if (!c.failureText) delete c.failureText;
+  const b = baseDc(success, skill, foe), diff = one(j.difficulty, 10).toLowerCase();
+  return { c, dc: clampDc(b + (diff === "easy" ? -3 : diff === "hard" ? 3 : 0), b) };
+}
+
+/** What came of a player's idea, in plain words that fit any idea (the stock lines describe sneaking and taunting). */
+export function ideaOutcomeText(o: ApproachOutcome, foe: FoeProfile): string {
+  switch (o) {
+    case "reveal": return outcomeText("reveal", foe);
+    case "nothing": return "It comes to nothing, and they're none the wiser.";
+    case "slip-past": return "It works: the way on is clear, and no blood is spilled.";
+    case "strike-first": return "It works: they're caught off guard and lose their first turn.";
+    case "flee": return `It works: ${foe.count === 1 ? "it breaks and runs" : "they break and run"}.`;
+    case "ambushed": return "It goes wrong, and they're on you.";
+    case "ambushed-hyped": return "It goes badly wrong: they attack, fired up.";
+    case "fight": return "It doesn't work. It comes to a fight.";
+  }
+}
+
+/** Keep an idea the party went for (new, or one more use of a learned one); at most 40, the least used dropped. */
+export function rememberIdea(learned: CustomApproach[], c: CustomApproach): CustomApproach[] {
+  const same = learned.find((x) => x.id === c.id || (x.kind === c.kind && sameIdea(x.idea, c.idea)));
+  const next = same ? learned.map((x) => (x === same ? { ...c, id: same.id, idea: same.idea, uses: same.uses + 1, ...(same.by === "writer" && c.by === "engine" ? { by: "writer" as const } : {}) } : x)) : [...learned, { ...c, uses: 1 }];
+  return next.sort((a, b) => b.uses - a.uses).slice(0, 40);
 }

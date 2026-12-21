@@ -5,7 +5,7 @@
  * scored, with per-kind weights nudged by what the DM takes or dismisses. The AI proposes; the DM decides.
  */
 import type { AdventureFlow, FlowExit, FlowLocation, FlowMap, FlowScene } from "@cs/schema";
-import type { ApproachId, ApproachOutcome, ApproachRoll } from "./approach.ts";
+import type { ApproachId, ApproachOutcome, ApproachRoll, CustomApproach } from "./approach.ts";
 
 export type QuestState = "offered" | "accepted" | "done" | "declined";
 export type FlowProgress = {
@@ -23,6 +23,8 @@ export type FlowProgress = {
   /** Proposal kinds → weight (1 = neutral), learned from the DM's choices. */
   weights: Record<string, number>;
   dismissed: string[];
+  /** The party's own ideas, kept and offered again against the same kind of foe (engine approach.ts). */
+  learned?: CustomApproach[];
   /** A danger the party is meeting with an approach (shared by every player's page). */
   approach?: ApproachState;
 };
@@ -30,7 +32,9 @@ export type FlowProgress = {
 export type ApproachState = {
   /** "location/scene/area": which fight. */
   at: string;
-  stage: "notice" | "choose" | "result" | "ambush";
+  stage: "notice" | "choose" | "result" | "ambush" | "custom";
+  /** "Something else…": the idea, who had it, and the roll it was made into (the engine's at once, the writer's later). */
+  custom?: { idea: string; by: string; proposal: CustomApproach; dc: number; pending?: boolean };
   notice?: { dc: number; rolls: ApproachRoll[] };
   warning?: string;
   /** What looking closer revealed. */
@@ -61,6 +65,7 @@ export function normalizeProgress(raw: unknown, flow: AdventureFlow): FlowProgre
     visited: r.visited ?? {}, resolved: r.resolved ?? [], flags: r.flags ?? [], quests: r.quests ?? {},
     log: (r.log ?? []).slice(-200), weights: r.weights ?? {}, dismissed: r.dismissed ?? [],
     ...(r.approach && typeof r.approach.at === "string" ? { approach: r.approach } : {}),
+    ...(Array.isArray(r.learned) ? { learned: r.learned } : {}),
   };
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Monster, Skill } from "@cs/schema";
 import { applyFightStart, addCharacter, addMonsters, newCombat, nextTurn } from "./combat.ts";
-import { approachOptions, fightStart, foeProfile, learnApproach, outcomeText, rollApproach, rollNotice, type ApproachPc } from "./approach.ts";
+import { approachOptions, customApproach, fightStart, foeProfile, guessApproach, learnApproach, outcomeText, parseWriterApproach, rememberIdea, rollApproach, rollNotice, sameIdea, writerApproachPrompt, type ApproachPc } from "./approach.ts";
 import { SKILLS } from "./derive.ts";
 
 // invented creatures (no book data)
@@ -62,5 +62,40 @@ describe("approaches", () => {
     expect(s.log!.at(-1)).toBe("Snag is surprised and loses its first turn");
     s = nextTurn(s, () => 0.5);
     expect([s.round, s.combatants.some((c) => c.surprised || c.edge)]).toEqual([2, false]);
+  });
+});
+
+describe("the party's own ideas", () => {
+  const foe = foeProfile([{ monster: snag, count: 3 }], 2);
+  it("the engine reads an idea at once, with a DC from the foes", () => {
+    const g = guessApproach("We roll the burning cart down the hill at them", foe);
+    expect(g).toMatchObject({ skill: "athletics", success: "strike-first", failure: "ambushed", by: "engine", kind: "goblinoid" });
+    expect(customApproach(g, foe, party).dc).toBe(11); // their passive 9 + 2
+    expect(guessApproach("Offer them some gold to let us pass", foe)).toMatchObject({ skill: "persuasion", success: "slip-past", failure: "fight" });
+    expect(guessApproach("throw a rock to distract them", foe)).toMatchObject({ skill: "deception", success: "slip-past" });
+    expect(guessApproach("Pray loudly", foe).skill).not.toBe("religion"); // only against undead and fiends
+  });
+  it("checks the writer's answer against the catalogue, and keeps the DC near the engine's", () => {
+    const base = guessApproach("we roll the cart at them", foe);
+    const ok = parseWriterApproach('Sure! {"title": "roll the cart", "skill": "Athletics", "difficulty": "hard", "success": "strike-first", "failure": "ambushed-hyped", "success_text": "Crash!", "failure_text": "It sticks."} Hope that helps', base, foe);
+    expect(ok).toMatchObject({ dc: 14, c: { title: "Roll the cart", skill: "athletics", failure: "ambushed-hyped", successText: "Crash!", by: "writer" } });
+    expect(parseWriterApproach('{"skill": "athletics", "success": "kill them all", "failure": "fight"}', base, foe)).toBeNull();
+    expect(parseWriterApproach('{"skill": "lockpicking", "success": "flee", "failure": "fight"}', base, foe)).toBeNull();
+    expect(parseWriterApproach("no json here", base, foe)).toBeNull();
+    expect(customApproach(ok!.c, foe, party, 40).dc).toBe(14); // a wild DC is held within 3 of the engine's 11
+    const p = writerApproachPrompt("roll the cart", foe, "A forest trail", party);
+    expect(p.task).toMatch(/strike-first/);
+    expect(p.task).toMatch(/snag/);
+  });
+  it("remembers ideas and offers them again against the same kind of foe", () => {
+    expect(sameIdea("roll the burning cart at them", "Roll a cart down at the goblins")).toBe(true);
+    expect(sameIdea("roll the cart", "offer gold")).toBe(false);
+    let learned = rememberIdea([], guessApproach("we roll the cart at them", foe));
+    learned = rememberIdea(learned, guessApproach("roll a cart down onto them", foe, learned));
+    expect(learned).toHaveLength(1);
+    expect(learned[0]!.uses).toBe(2);
+    const opts = approachOptions(foe, party, [], {}, learned);
+    expect(opts.some((o) => o.custom?.idea === "we roll the cart at them")).toBe(true);
+    expect(approachOptions({ ...foe, kind: "beast" }, party, [], {}, learned).some((o) => o.custom)).toBe(false);
   });
 });

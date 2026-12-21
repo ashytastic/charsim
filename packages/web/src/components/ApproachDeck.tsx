@@ -3,8 +3,9 @@
  * roll), then how the party meets the danger, then what came of the roll. The state lives in the story progress, so
  * every player's page shows the same cards; any player may play them.
  */
-import type { ReactNode } from "react";
-import { signed, titleCase, type Approach, type ApproachOutcome, type ApproachPc, type ApproachRoll, type ApproachState } from "@cs/engine";
+import { useState, type ReactNode } from "react";
+import { OUTCOME_LABEL, SKILLS, signed, titleCase, type Approach, type ApproachOutcome, type ApproachPc, type ApproachRoll, type ApproachState } from "@cs/engine";
+import type { Skill } from "@cs/schema";
 import { Button } from "./ui";
 import { AiTag } from "./Horde";
 
@@ -28,15 +29,23 @@ function Rolls({ rolls, dc }: { rolls: ApproachRoll[]; dc?: number }) {
   );
 }
 
-export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, choose, again, close }: {
+export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, choose, again, close, propose, custom, setSkill, writer }: {
   title: string; st: ApproachState; options: Approach[]; pcs: ApproachPc[]; busy: boolean;
   noticeRoll: () => void; pick: (a: Approach) => void;
+  /** "Something else…": the party's own idea. */
+  propose: (idea: string) => void;
+  /** The idea as a card (stage "custom"). */
+  custom?: Approach;
+  setSkill: (s: Skill) => void;
+  /** The AI writer is on (the idea goes to it too). */
+  writer: boolean;
   /** Act on the result: an outcome to play out (start the fight, slip past, move on). */
   choose: (o: ApproachOutcome) => void;
   /** After looking closer: back to the choices. */
   again: () => void;
   close: () => void;
 }) {
+  const [idea, setIdea] = useState<string | null>(null);
   const roller = (a: Approach) => (a.skill ? (a.group ? "Everyone rolls" : pcs.reduce((x, y) => (y.skills[a.skill!] > x.skills[a.skill!] ? y : x), pcs[0]!).name) : undefined);
   const bonus = (a: Approach) => (a.skill && !a.group ? Math.max(...pcs.map((p) => p.skills[a.skill!])) : undefined);
   return (
@@ -83,7 +92,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
                 return (
                   <li key={a.id} className="flex">
                     <Card i={i + 1} label={`Approach: ${a.title}`} onClick={() => pick(a)} disabled={busy} highlight={i === 0 && a.id !== "fight"}>
-                      <span className="text-xs font-semibold uppercase tracking-wider text-accent">{a.skill ? titleCase(a.skill) : "Combat"}{a.group ? " · group" : ""}</span>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-accent">{a.skill ? titleCase(a.skill) : "Combat"}{a.group ? " · group" : ""}{a.custom ? " · your idea" : ""}</span>
                       <span className="font-serif text-2xl">{a.title}</span>
                       <span className="text-sm text-muted">{a.blurb}</span>
                       <span className="mt-auto flex flex-wrap items-center gap-1.5 pt-1 text-xs">
@@ -94,9 +103,62 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
                   </li>
                 );
               })}
+              <li className="flex">
+                {idea === null ? (
+                  <Card i={options.length + 1} label="Something else" onClick={() => setIdea("")} disabled={busy}>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-subtle">Your idea</span>
+                    <span className="font-serif text-2xl">Something else…</span>
+                    <span className="text-sm text-muted">Say what you try. It becomes a roll, with what happens on a success and a failure.</span>
+                  </Card>
+                ) : (
+                  <Card i={0} label="Your idea" highlight>
+                    <form className="flex h-full flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (idea.trim()) { propose(idea.trim()); setIdea(null); } }}>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-accent">Your idea</span>
+                      <textarea autoFocus aria-label="What do you try?" value={idea} maxLength={200} rows={3} onChange={(e) => setIdea(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } if (e.key === "Escape") setIdea(null); }}
+                        placeholder="We roll the cart down the hill at them…" className="w-full resize-none rounded-md border border-line-strong bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent" />
+                      <span className="text-xs text-subtle">{writer ? "Your words go to the AI writer too." : "The app reads it by its words."}</span>
+                      <span className="mt-auto flex gap-2">
+                        <Button type="submit" className="px-3 py-1 text-sm" disabled={busy || !idea.trim()}>Propose</Button>
+                        <Button type="button" variant="ghost" className="px-2 py-1 text-sm" onClick={() => setIdea(null)}>Cancel</Button>
+                      </span>
+                    </form>
+                  </Card>
+                )}
+              </li>
             </ul>
           </>
         )}
+
+        {st.stage === "custom" && st.custom && custom && (() => {
+          const c = st.custom.proposal, o = odds(custom.chance);
+          return (
+            <div className="grid gap-3 sm:max-w-xl">
+              <Card i={0} label="Your plan" highlight>
+                <span className="text-xs font-semibold uppercase tracking-wider text-accent">{st.custom.by}’s idea</span>
+                <span className="text-sm italic text-muted">“{st.custom.idea}”</span>
+                <span className="font-serif text-2xl">{c.title}{c.by === "writer" && <AiTag model={c.model} />}</span>
+                <span className="flex flex-wrap items-center gap-2 text-sm">
+                  <select aria-label="Skill to roll" value={c.skill} disabled={busy} onChange={(e) => setSkill(e.target.value as Skill)} className="rounded-md border border-line-strong bg-canvas px-2 py-1 text-sm">
+                    {SKILLS.map((k) => <option key={k} value={k}>{titleCase(k)}</option>)}
+                  </select>
+                  <span className="text-muted">DC {custom.dc}{c.group ? " · group" : ""}</span>
+                  {o && <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${o.tone}`}>{o.text}</span>}
+                  <span className="text-xs text-subtle">{roller(custom)}{bonus(custom) !== undefined ? ` ${signed(bonus(custom)!)}` : ""}</span>
+                </span>
+                <ul className="space-y-0.5 text-sm" aria-label="What can happen">
+                  <li><b className="text-emerald-700 dark:text-emerald-300">Success:</b> {OUTCOME_LABEL[c.success]}</li>
+                  <li><b className="text-rose-700 dark:text-rose-300">Failure:</b> {OUTCOME_LABEL[c.failure]}</li>
+                </ul>
+                {st.custom.pending && <span className="text-xs text-subtle" role="status">The AI writer is weighing it. You can roll now, or wait for its take.</span>}
+                <span className="mt-auto flex gap-2 pt-1">
+                  <Button className="px-3 py-1 text-sm" disabled={busy} onClick={() => pick(custom)} aria-label="Roll it">Roll it</Button>
+                  <Button variant="ghost" className="px-2 py-1 text-sm" disabled={busy} onClick={again}>Back to the cards</Button>
+                </span>
+              </Card>
+            </div>
+          );
+        })()}
 
         {st.stage === "result" && st.result && (() => {
           const r = st.result;
