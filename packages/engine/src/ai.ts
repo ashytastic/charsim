@@ -59,6 +59,8 @@ export type TurnInput = {
   tactics?: Tactics;
 };
 
+/** How far behind its melee allies an archer likes to stand (our number: one 5-ft square, a point per square short). */
+const SCREEN_FT = 5;
 /** How far one pick moves the weights, and their bounds, in points of expected damage per unit of a feature. Our numbers. */
 const LEARN_RATE = 1, LEARN_MAX = 6;
 /**
@@ -76,13 +78,13 @@ export function learnTactics(t: Tactics, chosen: Features, proposed: Features, r
   return out;
 }
 const TACTIC_WORDS: Record<TacticFeature, [string, string]> = {
-  approach: ["moves in more readily", "moves less, holds its ground"],
-  risk: ["risks opportunity attacks more", "avoids opportunity attacks more"],
-  exposed: ["ends turns in reach of more enemies", "stays out of the enemies' reach"],
-  distance: ["keeps its distance", "closes in"],
-  focus: ["finishes off wounded targets", "spreads its damage"],
-  backline: ["goes for the archers and casters", "leaves the back line alone"],
-  area: ["uses breath weapons and other areas more", "uses areas less"],
+  approach: ["move in more readily", "move less and hold their ground"],
+  risk: ["risk opportunity attacks more", "avoid opportunity attacks more"],
+  exposed: ["end turns in reach of more enemies", "stay out of the enemies' reach"],
+  distance: ["keep their distance", "close in"],
+  focus: ["finish off wounded targets", "spread their damage"],
+  backline: ["go for the archers and casters", "leave the back line alone"],
+  area: ["use breath weapons and other areas more", "use areas less"],
 };
 /** What the learned weights mean, in words, strongest first. */
 export const describeTactics = (t: Tactics) =>
@@ -406,7 +408,12 @@ export function planTurn(input: TurnInput): TurnPlan {
     const share = (ok: (u: Unit) => boolean) => hits.filter((h) => { const u = units.find((x) => x.uid === h.t); return !!u && ok(u); }).reduce((t, h) => t + h.v, 0) / all;
     return { focus: share((u) => u.hp <= u.maxHp / 2), backline: share((u) => !!u.back), area: o.kind === "area" ? 1 : 0 };
   };
-  const basePlace = (s: Spot) => -s.risk - s.cost * 0.02 - (archer ? 2 * threatened(s.sq) : 0) - (int <= 4 ? s.cost * 0.05 : 0);
+  // an archer keeps behind its allies who fight in melee: the front is the closest one of them stands to the enemy
+  const screens = allies.filter((a) => up(a) && !a.incapacitated && !a.back && hostiles.some(up));
+  const front = archer && screens.length ? Math.min(...screens.map((a) => Math.min(...hostiles.filter(up).map((h) => distanceFt(a, h, d))))) : Infinity;
+  const ahead = (sq: Square) => (front < Infinity ? Math.max(0, front + SCREEN_FT - nearestHostile(...sq)) / 5 : 0);
+  if (front < Infinity) why.push(`It fights at range, so it keeps at least ${SCREEN_FT} ft behind its allies in melee (the closest stands ${front} ft from an enemy).`);
+  const basePlace = (s: Spot) => -s.risk - s.cost * 0.02 - (archer ? 2 * threatened(s.sq) + ahead(s.sq) : 0) - (int <= 4 ? s.cost * 0.05 : 0);
   const place = (s: Spot) => basePlace(s) + learnedValue(tactics, spotFeatures(s));
   const rough = spots.map((s) => ({ s, o: attacksFrom(s.sq, false) })).sort((a, b) => b.o.score + place(b.s) - (a.o.score + place(a.s)));
   const here = spots.find((s) => s.cost === 0) ?? spots[0]!;

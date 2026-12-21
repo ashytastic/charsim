@@ -7,15 +7,15 @@
  */
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
-  cover, COVER_BONUS, distanceFt, footprint, movement, opportunityAttacks, setTerrain, squaresOf, terrainAt,
+  cover, COVER_BONUS, deploy, derive, distanceFt, fightsAtRange, footprint, movement, normalizeCharacter, normalizeSettings, pcFightsAtRange, opportunityAttacks, setTerrain, squaresOf, terrainAt,
   type BattleGrid, type CreatureSize, type Diagonals, type Square, type TerrainCode, type Token,
 } from "@cs/engine";
 import { useQuery } from "@tanstack/react-query";
-import type { Combatant, CombatState } from "@cs/engine";
+import type { Combatant, CombatState, Derived } from "@cs/engine";
 import type { Monster } from "@cs/schema";
 import type { Json } from "../lib/database.types";
 import { supabase, must } from "../lib/supabase";
-import { useMonsters } from "../lib/content";
+import { useCampaignContent, useMonsters } from "../lib/content";
 import { Button, Select } from "./ui";
 
 export type GridSpec = { cols: number; rows: number; x0: number; y0: number; cell: number; terrain: string };
@@ -296,8 +296,6 @@ export function AddTokens({ campaignId, grid, tokens, save }: { campaignId: stri
     const c = (e.data as { combat?: CombatState } | null)?.combat;
     return c?.combatants.length ? [{ id: e.id, name: e.name, combat: c }] : [];
   });
-  const monsters = useMonsters(running.length > 0);
-  const byId = useMemo(() => new Map((monsters.data ?? []).map((m) => [m.id, m])), [monsters.data]);
   const placed = new Set(tokens.map((t) => t.combatant).filter(Boolean));
 
   const add = (list: Omit<MapToken, "x" | "y">[]) => {
@@ -309,7 +307,6 @@ export function AddTokens({ campaignId, grid, tokens, save }: { campaignId: stri
     }
     if (next !== tokens) { save(next); setMsg(null); }
   };
-  const fromCombat = (c: Combatant) => combatToken(c, c.monster ? byId.get(c.monster) : undefined);
   return (
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap items-end gap-2">
@@ -323,20 +320,74 @@ export function AddTokens({ campaignId, grid, tokens, save }: { campaignId: stri
         <label className="flex items-center gap-1">Speed <input type="number" min={0} step={5} aria-label="New token speed" className="w-16 rounded-md border border-line-strong bg-surface px-1 py-0.5" value={speed} onChange={(ev) => setSpeed(Math.max(0, Number(ev.target.value) || 0))} /></label>
         <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={!name.trim()} onClick={() => { add([{ uid: tokenUid(), name: name.trim(), size, side, speed }]); setName(""); }}>Add token</Button>
       </div>
+      {running.some((e) => e.combat.combatants.some((c) => c.kind !== "lair" && !c.out && !placed.has(c.uid))) && (
+        <FromCombats campaignId={campaignId} grid={grid} tokens={tokens} running={running} placed={placed} add={add} save={(t) => { save(t); setMsg(null); }} />
+      )}
+      {msg && <p className="text-xs text-amber-500">{msg}</p>}
+      <Button variant="ghost" className="px-2 py-0.5 text-xs" disabled={!tokens.length} onClick={() => save(tokens.map((t) => ({ ...t, moved: 0, dash: false })))}>New round: reset everyone's movement</Button>
+    </div>
+  );
+}
+
+/**
+ * The running combats' creatures not yet on the map. "Add all" sets them up like a fight placed from the story:
+ * each side together, archers and casters 10–15 ft behind its front line (engine deploy), else from the middle out.
+ */
+function FromCombats({ campaignId, grid, tokens, running, placed, add, save }: {
+  campaignId: string; grid: GridSpec; tokens: MapToken[]; running: { id: string; name: string; combat: CombatState }[]; placed: Set<string | undefined>;
+  add: (t: Omit<MapToken, "x" | "y">[]) => void; save: (t: MapToken[]) => void;
+}) {
+  const monsters = useMonsters(true);
+  const byId = useMemo(() => new Map((monsters.data ?? []).map((m) => [m.id, m])), [monsters.data]);
+  // the characters' sheets, for their size, speed and whether they fight from the back (shared with the combat page)
+  const campaign = useQuery({ queryKey: ["campaign", campaignId], queryFn: async () => must(await supabase.from("campaigns").select("*").eq("id", campaignId).single()) });
+  const characters = useQuery({
+    queryKey: ["characters", campaignId],
+    queryFn: async () => must(await supabase.from("characters").select("id, owner_id, name, archived_at, updated_at, data").eq("campaign_id", campaignId).order("name")),
+  });
+  const { content } = useCampaignContent(campaign.data);
+  const sheets = useMemo(() => {
+    const out = new Map<string, Derived>();
+    if (!content) return out;
+    for (const c of characters.data ?? []) {
+      const ch = normalizeCharacter(c.data);
+      if (ch.complete) try { out.set(c.id, derive(ch, content)); } catch { /* an unreadable sheet: placed like anyone */ }
+    }
+    return out;
+  }, [characters.data, content]);
+  const diagonals = normalizeSettings(campaign.data?.settings).diagonals;
+  const tokenOf = (c: Combatant) => {
+    const d = c.character ? sheets.get(c.character) : undefined;
+    return combatToken(c, c.monster ? byId.get(c.monster) : undefined, d ? { size: d.race?.size, speed: d.speed.walk } : undefined);
+  };
+  const backOf = (c: Combatant) => {
+    const d = c.character ? sheets.get(c.character) : undefined, m = c.monster ? byId.get(c.monster) : undefined;
+    return d ? pcFightsAtRange(d) : m ? fightsAtRange(m) : false;
+  };
+  const addAll = (left: Combatant[]) => {
+    const made = left.map((c) => ({ c, t: tokenOf(c) }));
+    const pcs = made.filter((x) => x.t.side === "party"), foes = made.filter((x) => x.t.side !== "party");
+    const spots = pcs.length && foes.length
+      ? deploy(engineGrid(grid, diagonals), pcs.map((x) => ({ size: x.t.size, back: backOf(x.c) })), foes.map((x) => ({ size: x.t.size, back: backOf(x.c) })), { taken: tokens.flatMap((t) => squaresOf(t, t.x, t.y)) })
+      : null;
+    if (!spots) return add(made.map((x) => x.t)); // one side only, or no room for a formation: from the middle out
+    save([...tokens, ...pcs.map((x, i) => ({ ...x.t, x: spots.party[i]![0], y: spots.party[i]![1] })), ...foes.map((x, i) => ({ ...x.t, x: spots.foes[i]![0], y: spots.foes[i]![1] }))]);
+  };
+  const loading = monsters.isLoading || campaign.isLoading || characters.isLoading || !content;
+  return (
+    <>
       {running.map((e) => {
         const left = e.combat.combatants.filter((c) => c.kind !== "lair" && !c.out && !placed.has(c.uid));
         if (!left.length) return null;
         return (
           <div key={e.id} className="flex flex-wrap items-center gap-2">
             <span className="text-muted">From the combat “{e.name}”:</span>
-            <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={monsters.isLoading} onClick={() => add(left.map(fromCombat))}>Add all {left.length}</Button>
-            {left.map((c) => <Button key={c.uid} variant="ghost" className="px-2 py-0.5 text-xs" disabled={monsters.isLoading} onClick={() => add([fromCombat(c)])}>{c.name}</Button>)}
+            <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={loading} onClick={() => addAll(left)}>Add all {left.length}</Button>
+            {left.map((c) => <Button key={c.uid} variant="ghost" className="px-2 py-0.5 text-xs" disabled={loading} onClick={() => add([tokenOf(c)])}>{c.name}</Button>)}
           </div>
         );
       })}
-      {msg && <p className="text-xs text-amber-500">{msg}</p>}
-      <Button variant="ghost" className="px-2 py-0.5 text-xs" disabled={!tokens.length} onClick={() => save(tokens.map((t) => ({ ...t, moved: 0, dash: false })))}>New round: reset everyone's movement</Button>
-    </div>
+    </>
   );
 }
 

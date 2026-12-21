@@ -125,7 +125,7 @@ describe("learning and the back line", () => {
     expect(learnTactics({}, { approach: 1, distance: 0 }, { approach: 0, distance: 1 })).toEqual({ approach: 1, distance: -1 });
     expect(learnTactics({ focus: 5.5 }, { focus: 1 }, { focus: 0 })).toEqual({ focus: 6 });
     expect(learnTactics({ area: 0.5 }, { area: 1 }, { area: 1 })).toEqual({ area: 0.5 });
-    expect(describeTactics({ backline: 0.9, risk: -0.05 })).toEqual(["goes for the archers and casters (+0.9)"]);
+    expect(describeTactics({ backline: 0.9, risk: -0.05 })).toEqual(["go for the archers and casters (+0.9)"]);
   });
   it("offers alternatives as full turns with features", () => {
     const units = [M("b", 0, 0), U("fighter", 5, 0, { ac: 18 }), U("wizard", 5, 3, { ac: 11, back: true })];
@@ -142,5 +142,20 @@ describe("learning and the back line", () => {
     const p = planTurn({ grid: g, units, me: "b", monster: brute, tactics: { backline: -5 } });
     expect(p.attacks[0]!.target).toBe("fighter");
     expect(p.why.some((w) => /earlier picks changed its mind/.test(w))).toBe(true);
+  });
+});
+
+describe("archers keep behind their melee allies", () => {
+  it("an archer that stands in front of its brute steps back behind it and shoots", () => {
+    // party to the east at x=14; the brute holds x=6, the archer stands ahead of it at x=8
+    const units = [M("a", 8, 5), M("b", 6, 5), U("fighter", 14, 5), U("cleric", 14, 7)];
+    const p = planTurn({ grid: g, units, me: "a", monster: archer });
+    expect(p.attacks[0]?.entry).toBe("Longbow");
+    expect(p.move?.to[0]).toBeLessThanOrEqual(5); // at least 5 ft behind the brute's line
+    expect(p.why.some((w) => /behind its allies in melee/.test(w))).toBe(true);
+  });
+  it("with no melee ally there's no line to keep behind", () => {
+    const p = planTurn({ grid: g, units: [M("a", 8, 5), U("fighter", 14, 5)], me: "a", monster: archer });
+    expect(p.why.some((w) => /behind its allies/.test(w))).toBe(false);
   });
 });
