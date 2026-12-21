@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdventureFlow, FlowScene, Skill } from "@cs/schema";
-import { startProgress } from "./flow.ts";
+import { startProgress, type FlowProgress } from "./flow.ts";
 import { storyBeat, takeStoryOption } from "./story.ts";
 import { SKILLS } from "./derive.ts";
 
@@ -36,7 +36,7 @@ describe("the story director", () => {
     expect(p.quests.q).toBe("accepted");
   });
   it("then where to: a look around (once), the ways on; leaving settles the scene", () => {
-    let p = { ...startProgress(flow), quests: { q: "accepted" as const } };
+    let p: FlowProgress = { ...startProgress(flow), quests: { q: "accepted" } };
     const b = storyBeat(flow, p, ctx);
     expect(b.kind === "choose" && b.options.map((o) => o.title)).toEqual(["Travel to Cave", "Look around"]);
     const look = takeStoryOption(flow, p, b.kind === "choose" ? b.options[1]! : (null as never), party, () => 0.9, "A hidden path leads off the road.");
@@ -48,7 +48,7 @@ describe("the story director", () => {
     expect([p.location, p.resolved]).toEqual(["cave", ["road/road"]]);
   });
   it("new places before old ones, one way back at most", () => {
-    let p = { ...startProgress(flow), quests: { q: "accepted" as const }, location: "cave", scene: "2", visited: { road: ["road"], cave: ["1", "2"] } };
+    let p: FlowProgress = { ...startProgress(flow), quests: { q: "accepted" }, location: "cave", scene: "2", visited: { road: ["road"], cave: ["1", "2"] } };
     const b = storyBeat(flow, p, ctx);
     expect(b.kind === "choose" && b.options.map((o) => o.title)).toEqual(["Go to Lair", "Go to Mouth"]);
     p = { ...p, leveled: [] };
