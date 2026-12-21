@@ -14,6 +14,7 @@ import {
 } from "@cs/engine";
 import { cryptoRng } from "../lib/dice";
 import { ApproachDeck } from "../components/ApproachDeck";
+import { hordeTry, instructPrompt, sentences } from "../lib/horde";
 import type { AdventureFlow } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useFlow } from "../lib/flow";
@@ -149,6 +150,20 @@ export default function Play() {
       log: [...cur.log, { at: new Date().toISOString(), text: `${a.title} (${apArea.name}): ${r.success ? "success" : "failure"}` }].slice(-200),
       approach: { ...st, stage: "result", tried: [...st.tried, a.id], result: { approach: a.id, title: a.title, ...(a.skill ? { skill: a.skill } : {}), ...(a.dc !== undefined ? { dc: a.dc } : {}), rolls: r.rolls, success: r.success, outcomes, text } },
     })));
+    // the AI writer tells it (game state only); it lands on the card if the card is still up
+    if (settings.horde) {
+      const at = ap!.at, who = r.rolls.map((x) => x.name).join(" and ") || "the party";
+      void hordeTry({
+        label: "Telling what happened", maxLength: 90, stop: ["\n\n", "###", "\n#"],
+        prompt: instructPrompt(
+          "You are the narrator of a fantasy tabletop game. Write in second person, present tense, one or two vivid sentences. Describe only what is given: add no new creatures, numbers, items or events, and no game terms.",
+          `Scene: ${apArea.name}. Foes: ${apFoe.count} hidden nearby (${[...new Set(apFoe.names)].map((n) => n.toLowerCase()).join(", ")}).\nThe party tries to ${a.title.toLowerCase()} (${who} ${a.group ? "lead" : "leads"} it). It ${r.success ? "works" : "fails"}.\nWhat happens: ${text}`),
+      }).then((g) => {
+        const words = g ? sentences(g.text, 2).slice(0, 400) : "";
+        if (!g || !words) return;
+        void prog.save((cur) => (cur.approach?.at === at && cur.approach.result?.approach === a.id ? { ...cur, approach: { ...cur.approach, result: { ...cur.approach.result, ai: { text: words, ...(g.model ? { model: g.model } : {}) } } } } : cur));
+      });
+    }
   });
   const settle = (a: AdventureArea, how: "slipped past" | "scared off") => run(async () => {
     await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: party.map((c) => c.id), settled: how });

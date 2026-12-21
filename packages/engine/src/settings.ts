@@ -35,6 +35,12 @@ export type CampaignSettings = {
   diagonals: "5" | "5-10";
   /** The monster AI's leniency (engine ai.ts): "off" plays to win, "gentle" spares downed and nearly-down characters, "kind" also holds back big abilities. */
   leniency: "off" | "gentle" | "kind";
+  /**
+   * The AI writer: the AI Horde (a free, volunteer-run language model network, slow) as an optional helper beside the
+   * engine. Off by default. The engine always answers first; the writer's words arrive later, marked as AI-written.
+   * Prompts carry game state only (no book text, no personal data).
+   */
+  horde: boolean;
   /** What the monster AI learned from the DM's picks (engine learnTactics): a weight per tactic feature, ±6. */
   tactics?: Tactics;
   /** What each kind of monster learned on its own (by monster id), added to `tactics` for it. */
@@ -58,6 +64,7 @@ export const DEFAULT_SETTINGS: CampaignSettings = {
   leniency: "gentle",
   assisted: false,
   autoMonsters: false,
+  horde: false,
 };
 
 export function normalizeSettings(raw: unknown): CampaignSettings {
@@ -71,6 +78,7 @@ export function normalizeSettings(raw: unknown): CampaignSettings {
   merged.assisted = merged.assisted === true || (s as { solo?: unknown }).solo === true;
   delete (merged as { solo?: unknown }).solo;
   merged.autoMonsters = merged.autoMonsters === true;
+  merged.horde = merged.horde === true;
   const clean = (raw: unknown): Tactics => {
     const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     return Object.fromEntries(TACTIC_FEATURES.flatMap((f) => (typeof t[f] === "number" && Number.isFinite(t[f]) ? [[f, Math.max(-6, Math.min(6, t[f] as number))]] : [])));

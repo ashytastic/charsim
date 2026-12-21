@@ -36,7 +36,11 @@ export type ApproachState = {
   /** What looking closer revealed. */
   known?: string;
   tried: ApproachId[];
-  result?: { approach: ApproachId; title: string; skill?: string; dc?: number; rolls: ApproachRoll[]; success: boolean; outcomes: ApproachOutcome[]; text: string };
+  result?: {
+    approach: ApproachId; title: string; skill?: string; dc?: number; rolls: ApproachRoll[]; success: boolean; outcomes: ApproachOutcome[]; text: string;
+    /** The AI writer's telling of it, when it arrived (marked AI-written). */
+    ai?: { text: string; model?: string };
+  };
   /** Approaches the AI language model suggested (later steps). */
   ai?: boolean;
 };

@@ -87,6 +87,16 @@ export default function CampaignSettings() {
         </label>
       </Card>
 
+      <Card title="AI writer">
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={cur.horde} onChange={(ev) => set({ horde: ev.target.checked })} />
+          <span>
+            <span className="font-medium">Let the AI writer help</span>
+            <span className="block text-xs text-muted">Uses the AI Horde, a free network of language models run by volunteers. It's slow, so the game never waits for it: the app answers first, and the writer's words show up later, marked “AI-written”. It only ever sees the state of the game (who's here, what happened), never your account or the adventure's text. Each player can add a free AI Horde key on their Account page for a faster place in its queue.</span>
+          </span>
+        </label>
+      </Card>
+
       <Card title="Battle grid and monster AI">
         <Select label="Moving diagonally" value={cur.diagonals} onChange={(ev) => set({ diagonals: ev.target.value === "5-10" ? "5-10" : "5" })}>
           <option value="5">Every square 5 feet (Player's Handbook)</option>

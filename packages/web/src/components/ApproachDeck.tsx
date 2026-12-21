@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import { signed, titleCase, type Approach, type ApproachOutcome, type ApproachPc, type ApproachRoll, type ApproachState } from "@cs/engine";
 import { Button } from "./ui";
+import { AiTag } from "./Horde";
 
 const odds = (c?: number) => (c === undefined ? undefined : c >= 0.7 ? { text: "Good odds", tone: "text-emerald-700 dark:text-emerald-300 bg-emerald-500/10" } : c >= 0.4 ? { text: "Even odds", tone: "text-amber-700 dark:text-amber-300 bg-amber-500/10" } : { text: "Long shot", tone: "text-rose-700 dark:text-rose-300 bg-rose-500/10" });
 
@@ -103,6 +104,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
             <>
               <span className={`text-xs font-semibold uppercase tracking-wider ${r.success ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}`}>{r.title}{r.skill ? ` · ${titleCase(r.skill)}` : ""} · {r.success ? "Success" : "Failure"}</span>
               <span className="font-serif text-xl leading-snug">{r.text}</span>
+              {r.ai && <span className="deal-in text-sm italic text-muted">{r.ai.text}<AiTag model={r.ai.model} /></span>}
               {r.rolls.length > 0 && <Rolls rolls={r.rolls} dc={r.dc} />}
             </>
           );

@@ -3,6 +3,7 @@ import { supabase } from "../lib/supabase";
 import { useAuth, useProfile } from "../lib/auth";
 import { Button, Spinner } from "./ui";
 import { ThemeToggle } from "../lib/theme";
+import { HordeChip } from "./Horde";
 
 /** Signed-in shell. Unauthenticated visitors are sent to /login. */
 export default function Layout() {
@@ -29,6 +30,7 @@ export default function Layout() {
       <main className={`mx-auto space-y-4 px-4 py-6 ${wide ? "max-w-[96rem]" : "max-w-4xl"}`}>
         <Outlet />
       </main>
+      <HordeChip />
     </div>
   );
 }
