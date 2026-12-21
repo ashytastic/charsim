@@ -5,6 +5,7 @@
  * scored, with per-kind weights nudged by what the DM takes or dismisses. The AI proposes; the DM decides.
  */
 import type { AdventureFlow, FlowExit, FlowLocation, FlowMap, FlowScene } from "@cs/schema";
+import type { ApproachId, ApproachOutcome, ApproachRoll } from "./approach.ts";
 
 export type QuestState = "offered" | "accepted" | "done" | "declined";
 export type FlowProgress = {
@@ -22,6 +23,22 @@ export type FlowProgress = {
   /** Proposal kinds → weight (1 = neutral), learned from the DM's choices. */
   weights: Record<string, number>;
   dismissed: string[];
+  /** A danger the party is meeting with an approach (shared by every player's page). */
+  approach?: ApproachState;
+};
+/** The approach deck for one fight: noticing it, choosing how to meet it, and what came of it. */
+export type ApproachState = {
+  /** "location/scene/area": which fight. */
+  at: string;
+  stage: "notice" | "choose" | "result" | "ambush";
+  notice?: { dc: number; rolls: ApproachRoll[] };
+  warning?: string;
+  /** What looking closer revealed. */
+  known?: string;
+  tried: ApproachId[];
+  result?: { approach: ApproachId; title: string; skill?: string; dc?: number; rolls: ApproachRoll[]; success: boolean; outcomes: ApproachOutcome[]; text: string };
+  /** Approaches the AI language model suggested (later steps). */
+  ai?: boolean;
 };
 
 export function startProgress(flow: AdventureFlow): FlowProgress {
@@ -39,6 +56,7 @@ export function normalizeProgress(raw: unknown, flow: AdventureFlow): FlowProgre
     ...(r.location ? { location: r.location } : {}), ...(r.scene ? { scene: r.scene } : {}),
     visited: r.visited ?? {}, resolved: r.resolved ?? [], flags: r.flags ?? [], quests: r.quests ?? {},
     log: (r.log ?? []).slice(-200), weights: r.weights ?? {}, dismissed: r.dismissed ?? [],
+    ...(r.approach && typeof r.approach.at === "string" ? { approach: r.approach } : {}),
   };
 }
 
@@ -99,6 +117,10 @@ export function endFight(flow: AdventureFlow, p: FlowProgress, story: StoryLink,
   if (!won) return { progress: logged(p, `Fight ended: ${name}`), flags: [], quests: [] };
   const r = resolveScene(flow, logged(p, `Fight won: ${name}`), story.location, story.scene);
   return r;
+}
+/** A fight that didn't happen: the party slipped past or the foes fled. The scene counts as dealt with. */
+export function settleWithoutFight(flow: AdventureFlow, p: FlowProgress, story: StoryLink, name: string, how: "slipped past" | "scared off"): Resolution {
+  return resolveScene(flow, logged(p, `${how === "slipped past" ? "Slipped past" : "Scared off"}: ${name}`), story.location, story.scene);
 }
 export function setQuest(flow: AdventureFlow, p: FlowProgress, quest: string, state: QuestState): FlowProgress {
   const q = flow.quests.find((x) => x.id === quest);

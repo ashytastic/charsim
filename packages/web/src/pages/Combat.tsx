@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  normalizeSettings, fateTriggers, monsterTestBonus, rollMonsterTest, skillAbility, type MonsterTest, lairChoices, lairReach, lairsInFight, pickLair, useLair, ABILITIES, SKILLS, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
+  normalizeSettings, fateTriggers, monsterTestBonus, rollMonsterTest, skillAbility, type MonsterTest, lairChoices, lairReach, lairsInFight, pickLair, useLair, ABILITIES, SKILLS, addCharacter, addLair, addMonsters, applyFightStart, type FightStart, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, endFight, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
   castOptions, parseCasting, planLegendary, spellIndex, tacticsFor, type MonsterCasting, type SpellCast,
 } from "@cs/engine";
@@ -32,7 +32,7 @@ import { BattleSetup, FightEnd } from "./CombatStory";
 import { storyOf } from "../lib/story";
 import { engineGrid, gridOf, tokensOf } from "../components/BattleGrid";
 
-type EncounterData = { party?: string[]; groups?: Group[]; combat?: CombatState } & Record<string, unknown>;
+type EncounterData = { party?: string[]; groups?: Group[]; combat?: CombatState; approach?: FightStart } & Record<string, unknown>;
 /** A monster roll waiting to be sent to player sheets. */
 type Roll = {
   key: number; from: string; name: string; parts: RolledPart[];
@@ -140,6 +140,8 @@ export default function Combat() {
     if (!runner) return; // the page running it starts the fight
     let s = addMonsters(newCombat(), d.groups ?? [], byId, cryptoRng);
     for (const cid of d.party ?? []) { const p = party.get(cid); if (p) s = addCharacter(s, { id: cid, name: p.name, dex: p.d.abilities.dex.mod, init: p.init }); }
+    // how the party's approach left things (Play page): surprise either way, the foes fired up
+    if (d.approach) { s = applyFightStart(s, d.approach); if (d.approach.note) s = { ...s, log: [...(s.log ?? []), d.approach.note] }; }
     setState(s);
     // saved at once: map tokens and the cockpit refer to these creatures before anything else changes
     data.current = { ...d, combat: s };
@@ -309,7 +311,9 @@ export default function Combat() {
     void qc.invalidateQueries({ queryKey: ["hp-pending", id] });
   };
   /** Roll a monster's attack or save effect, spending recharge abilities and legendary actions. */
-  const roll = (c: Combatant, e: StatEntry, mode: RollMode, legendaryCost?: number, opts: RollOpts = {}) => {
+  const roll = (c: Combatant, e: StatEntry, asked: RollMode, legendaryCost?: number, opts: RollOpts = {}) => {
+    // fired up after the party's failed approach: advantage on its attacks in the first round
+    const mode: RollMode = c.edge && state?.round === 1 && e.attack ? (asked === "disadvantage" ? "normal" : "advantage") : asked;
     set((s) => updateCombatant(s, c.uid, (x) => useAbility(x, e.name, legendaryCost)));
     const key = Date.now() + Math.random();
     const base = { key, from: c.name, fromUid: c.uid, ...(opts.target ? { target: opts.target } : {}), ...(opts.targets?.length ? { targets: opts.targets } : {}) };
@@ -889,6 +893,7 @@ function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, s
             : <span className={`font-medium ${down ? "line-through" : ""}`}>{c.name}</span>}
           {pc && sheet && <Link to={sheet} className="ml-2 text-xs text-accent hover:underline">sheet</Link>}
           {c.kind === "pc" ? <Badge tone="sky">PC</Badge> : m && <span className="ml-2 text-xs text-subtle">CR {crText(m.cr)}</span>}
+          {c.surprised && <Badge tone="amber">Surprised</Badge>}{c.edge && <Badge tone="red">Fired up</Badge>}
         </span>
         {ac !== undefined && <span className="text-sm">AC <strong className="tabular-nums">{ac}</strong></span>}
         <span className="text-sm" aria-label={`Hit points of ${c.name}`}>

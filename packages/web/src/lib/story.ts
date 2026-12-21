@@ -9,8 +9,8 @@ export function storyOf(data: unknown): StoryData | undefined {
 }
 
 /** How the fight ended, kept on the encounter (encounters.data.outcome). */
-export type Outcome = { won: boolean; round: number; at: string };
+export type Outcome = { won: boolean; round: number; at: string; how?: "slipped past" | "scared off" };
 export function outcomeOf(data: unknown): Outcome | undefined {
   const o = (data as { outcome?: Partial<Outcome> } | null)?.outcome;
-  return o && typeof o.won === "boolean" ? { won: o.won, round: o.round ?? 0, at: o.at ?? "" } : undefined;
+  return o && typeof o.won === "boolean" ? { won: o.won, round: o.round ?? 0, at: o.at ?? "", ...(o.how ? { how: o.how } : {}) } : undefined;
 }

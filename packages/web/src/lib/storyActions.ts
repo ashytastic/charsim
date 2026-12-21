@@ -3,7 +3,7 @@
  * of a keyed area as an encounter that remembers the scene it came from.
  */
 import type { QueryClient } from "@tanstack/react-query";
-import { areaGroups, goTo, learn, resolveScene, sceneForArea, setQuest, startChapter, type FlowProgress, type Proposal } from "@cs/engine";
+import { areaGroups, goTo, learn, resolveScene, sceneForArea, setQuest, startChapter, type FightStart, type FlowProgress, type Proposal } from "@cs/engine";
 import type { Adventure, AdventureFlow } from "@cs/schema";
 import { supabase } from "./supabase";
 import type { Json } from "./database.types";
@@ -32,6 +32,8 @@ export type AdventureArea = Adventure["locations"][number]["areas"][number];
 /** A keyed area's fight as a new encounter (its monsters, the party, the scene it belongs to). Returns its id and name. */
 export async function createAreaFight(qc: QueryClient, campaignId: string, o: {
   adventure: Adventure; flow: AdventureFlow; location: string; scene?: string; area: AdventureArea; party: string[];
+  /** How it begins after the party's approach (surprise, advantage), or how it ended without a fight. */
+  start?: FightStart; settled?: "slipped past" | "scared off";
 }): Promise<{ id: string; name: string }> {
   const advLoc = o.adventure.locations.find((l) => l.id === o.location)!;
   const loc = o.flow.locations.find((l) => l.id === o.location);
@@ -44,6 +46,8 @@ export async function createAreaFight(qc: QueryClient, campaignId: string, o: {
     rewards: { coins: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, items: [], xp: 0 },
     notes: `${o.adventure.name}, p. ${a.page}.${a.note ? ` ${a.note}` : ""}`,
     story: { location: o.location, scene, area: a.name, label: sc && sc.key === scene && loc ? `${loc.name} · ${sc.name}` : name },
+    ...(o.start && (o.start.surprise || o.start.edge) ? { approach: o.start } : {}),
+    ...(o.settled ? { outcome: { won: true, round: 0, at: new Date().toISOString(), how: o.settled } } : {}),
   };
   const res = await supabase.from("encounters").insert({ campaign_id: campaignId, name, data: data as unknown as NonNullable<Json> }).select("id").single();
   if (res.error) throw new Error(res.error.message);

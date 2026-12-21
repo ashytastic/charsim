@@ -42,6 +42,10 @@ export type Combatant = {
   note?: string;
   /** Lair actions used (lairs combatant): "lair-id:option" of last round, and those used since the last full cycle. */
   lairUsed?: { last?: string; round?: number; done: string[] };
+  /** Surprised (PHB p. 189): it loses its turn in the first round. */
+  surprised?: boolean;
+  /** Fired up after the party's failed approach: advantage on its attacks in the first round. */
+  edge?: boolean;
   /** Hidden from the order (fled, dead, not yet arrived) but kept. */
   out?: boolean;
 };
@@ -132,7 +136,29 @@ function startTurn(state: CombatState, rng: Rng): CombatState {
 }
 
 /** Start (round 1, first in order) or move to the next combatant still in the fight; past the last one a new round begins. */
+/**
+ * The next creature's turn. In the first round a surprised creature's turn is skipped (PHB p. 189); from the second
+ * round surprise and the first round's advantage are over.
+ */
 export function nextTurn(state: CombatState, rng: Rng = Math.random): CombatState {
+  let s = stepTurn(state, rng);
+  for (let guard = 0; guard < s.combatants.length && s.round === 1; guard++) {
+    const c = s.combatants.find((x) => x.uid === s.active);
+    if (!c?.surprised) break;
+    s = stepTurn(logged({ ...s, combatants: s.combatants.map((x) => (x.uid === c.uid ? { ...x, surprised: false } : x)) }, [`${c.name} is surprised and loses its first turn`]), rng);
+  }
+  if (s.round >= 2 && s.combatants.some((x) => x.surprised || x.edge)) s = { ...s, combatants: s.combatants.map(({ surprised: _s, edge: _e, ...x }) => x) };
+  return s;
+}
+/** How a fight begins after an approach (engine approach.ts fightStart): who is surprised, who is fired up. */
+export function applyFightStart(state: CombatState, start: { surprise?: "foes" | "party"; edge?: boolean } | undefined): CombatState {
+  if (!start || (!start.surprise && !start.edge)) return state;
+  return { ...state, combatants: state.combatants.map((c) => {
+    const foe = c.kind === "monster", pc = c.kind === "pc";
+    return { ...c, ...((start.surprise === "foes" && foe) || (start.surprise === "party" && pc) ? { surprised: true } : {}), ...(start.edge && foe ? { edge: true } : {}) };
+  }) };
+}
+function stepTurn(state: CombatState, rng: Rng): CombatState {
   const live = combatOrder(state).filter((c) => !c.out);
   if (!live.length) return state;
   if (!state.round || !state.active) return startTurn({ ...state, round: Math.max(1, state.round), active: live[0]!.uid }, rng);

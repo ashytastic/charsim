@@ -7,7 +7,13 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { areaGroups, goTo, isAreaKey, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, proposals, sceneForArea, sceneOf, type Proposal } from "@cs/engine";
+import {
+  approachOptions, areaGroups, derive, fightStart, foeProfile, goTo, isAreaKey, learnApproach, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, outcomeText,
+  proposals, rollApproach, rollNotice, sceneForArea, sceneOf, settleWithoutFight, SKILLS, warningText, ambushText,
+  type Approach, type ApproachId, type ApproachOutcome, type ApproachPc, type ApproachWeights, type FlowProgress, type Proposal,
+} from "@cs/engine";
+import { cryptoRng } from "../lib/dice";
+import { ApproachDeck } from "../components/ApproachDeck";
 import type { AdventureFlow } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useFlow } from "../lib/flow";
@@ -64,6 +70,11 @@ export default function Play() {
   const [more, setMore] = useState(false);
 
   const party = useMemo(() => (characters.data ?? []).filter((c) => !c.archived_at && normalizeCharacter(c.data).complete), [characters.data]);
+  // the party as the approach cards see them: skill bonuses and passive Perception
+  const pcs = useMemo<ApproachPc[]>(() => (content ? party.map((c) => {
+    const d = derive(normalizeCharacter(c.data), content);
+    return { id: c.id, name: c.name, skills: Object.fromEntries(SKILLS.map((k) => [k, d.skills[k].bonus])) as ApproachPc["skills"], passive: d.passive.perception };
+  }) : []), [party, content]);
   const partyLevel = party.length ? Math.min(...party.map((c) => normalizeCharacter(c.data).levels.length)) : 1;
 
   if (campaign.isLoading || profile.isLoading || mine.isLoading || characters.isLoading) return <Spinner />;
@@ -101,10 +112,57 @@ export default function Play() {
     await prog.save((cur) => { const r = takeProposal(flow, cur, x, true); if (r.note) setNote(r.note); return r.progress; });
   });
   const fightsFor = (a: AdventureArea) => (fights.data ?? []).filter((e) => { const st = storyOf(e.data); return st && st.location === loc?.id && st.area === a.name; });
-  const fight = (a: AdventureArea) => run(async () => {
-    const res = await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: party.map((c) => c.id) });
+  // ---- approaches: the cards dealt before a fight (state in the story progress, shared by every page)
+  const areaKey = (a: AdventureArea) => `${loc?.id}/${sc?.key ?? ""}/${a.name}`;
+  const ap = p.approach;
+  const apArea = ap ? areas.find((a) => areaKey(a) === ap.at) : undefined;
+  const foeOf = (a: AdventureArea) => foeProfile(areaGroups(a.groups).flatMap((g) => { const m = byId.get(g.monster); return m ? [{ monster: m, count: g.count }] : []; }), Math.max(1, pcs.length));
+  const apFoe = apArea ? foeOf(apArea) : undefined;
+  const weights = Object.fromEntries(Object.entries(p.weights).filter(([k]) => k.startsWith("approach:")).map(([k, v]) => [k.slice(9), v])) as ApproachWeights;
+  const apOptions = apFoe && ap ? approachOptions(apFoe, pcs, ap.tried, weights) : [];
+  const fight = (a: AdventureArea, o?: ApproachOutcome) => run(async () => {
+    const start = o ? fightStart(o, settings.leniency) : undefined;
+    const res = await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: party.map((c) => c.id), ...(start ? { start } : {}) });
+    await prog.save((cur) => ({ ...cur, approach: undefined }));
     void navigate(`/campaign/${id}/combat/${res.id}`);
   });
+  // the Fight button: deal the cards first (no foes known, or no party: straight to the fight)
+  const meet = (a: AdventureArea) => (!pcs.length || foeOf(a).count === 0 ? fight(a) : run(() => prog.save((cur) => ({ ...cur, approach: { at: areaKey(a), stage: "notice", tried: [] } }))));
+  const withAp = (fn: (cur: FlowProgress, st: NonNullable<FlowProgress["approach"]>) => FlowProgress) => (cur: FlowProgress) => (cur.approach && cur.approach.at === ap?.at ? fn(cur, cur.approach) : cur);
+  const noticeRoll = () => apFoe && run(() => prog.save(withAp((cur, st) => {
+    const n = rollNotice(apFoe, pcs, cryptoRng);
+    return { ...cur, approach: { ...st, notice: { dc: n.dc, rolls: n.rolls }, stage: n.noticed ? "choose" : "ambush", warning: n.noticed ? warningText(apFoe, cryptoRng) : ambushText(apFoe) } };
+  })));
+  const learned = (cur: FlowProgress, shown: ApproachId[], picked: ApproachId) => {
+    const w = learnApproach(weights, shown, picked);
+    const rest = Object.fromEntries(Object.entries(cur.weights).filter(([k]) => !k.startsWith("approach:")));
+    return { ...rest, ...Object.fromEntries(Object.entries(w).map(([k, v]) => [`approach:${k}`, v])) };
+  };
+  const pickApproach = (a: Approach) => apArea && apFoe && run(async () => {
+    const shown = apOptions.map((o) => o.id);
+    if (a.id === "fight") { await prog.save((cur) => ({ ...cur, weights: learned(cur, shown, "fight") })); return fight(apArea); }
+    const r = rollApproach(a, pcs, cryptoRng);
+    const outcomes = r.success ? a.success : [a.failure ?? "fight"];
+    const text = outcomes.length > 1 ? `${a.title}: it works. ${outcomes.includes("slip-past") ? "Nobody has seen you. Slip past, or strike first?" : ""}` : outcomeText(outcomes[0]!, apFoe);
+    await prog.save(withAp((cur, st) => ({
+      ...cur, weights: learned(cur, shown, a.id),
+      log: [...cur.log, { at: new Date().toISOString(), text: `${a.title} (${apArea.name}): ${r.success ? "success" : "failure"}` }].slice(-200),
+      approach: { ...st, stage: "result", tried: [...st.tried, a.id], result: { approach: a.id, title: a.title, ...(a.skill ? { skill: a.skill } : {}), ...(a.dc !== undefined ? { dc: a.dc } : {}), rolls: r.rolls, success: r.success, outcomes, text } },
+    })));
+  });
+  const settle = (a: AdventureArea, how: "slipped past" | "scared off") => run(async () => {
+    await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: party.map((c) => c.id), settled: how });
+    await prog.save((cur) => ({ ...settleWithoutFight(flow, cur, { location: loc!.id, scene: sc?.key ?? "" }, a.name, how).progress, approach: undefined }));
+    setNote(how === "slipped past" ? `You slipped past: ${a.name}.` : `They ran: ${a.name} is clear.`);
+  });
+  const chooseOutcome = (o: ApproachOutcome) => {
+    if (!apArea || !apFoe) return;
+    if (o === "slip-past") return settle(apArea, "slipped past");
+    if (o === "flee") return settle(apArea, "scared off");
+    return fight(apArea, o);
+  };
+  const againChoose = () => apFoe && run(() => prog.save(withAp((cur, st) => ({ ...cur, approach: { ...st, stage: "choose", ...(st.result?.outcomes[0] === "reveal" ? { known: outcomeText("reveal", apFoe) } : {}) } }))));
+  const closeDeck = () => run(() => prog.save((cur) => ({ ...cur, approach: undefined })));
   const others = loc ? loc.scenes.filter((s) => s.key !== sc?.key) : [];
   const linked = new Set([...(sc?.links ?? []), ...(loc && sc && sc.links.length < 2 ? nearOnMap(loc, sc.key, 2) : [])]);
   const near = others.filter((s) => linked.has(s.key));
@@ -134,6 +192,11 @@ export default function Play() {
         )}
       </Card>
 
+      {ap && apArea && apFoe && (
+        <ApproachDeck title={apArea.name} st={ap} options={apOptions} pcs={pcs} busy={busy}
+          noticeRoll={() => void noticeRoll()} pick={(a) => void pickApproach(a)} choose={(o) => void chooseOutcome(o)} again={() => void againChoose()} close={() => void closeDeck()} />
+      )}
+
       {areas.length > 0 && (
         <Card title="Danger">
           <ul className="space-y-2" aria-label="Fights here">
@@ -145,10 +208,10 @@ export default function Play() {
               return (
                 <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="min-w-0 flex-1"><b>{a.name}</b> <span className="text-xs text-muted">{n} {n === 1 ? "foe" : "foes"}</span></span>
-                  {last && <Badge tone={last.won ? "green" : "stone"}>{last.won ? "Won" : "Ended"}</Badge>}
+                  {last && <Badge tone={last.won ? "green" : "stone"}>{last.how === "slipped past" ? "Slipped past" : last.how === "scared off" ? "Scared off" : last.won ? "Won" : "Ended"}</Badge>}
                   {running
                     ? <Button className="px-2 py-0.5 text-xs" aria-label={`Resume the fight: ${a.name}`} onClick={() => void navigate(`/campaign/${id}/combat/${running.id}`)}>Resume the fight</Button>
-                    : !last?.won && <Button className="px-2 py-0.5 text-xs" disabled={busy || !party.length} aria-label={`Fight: ${a.name}`} onClick={() => void fight(a)}>Fight</Button>}
+                    : !last?.won && <Button className="px-2 py-0.5 text-xs" disabled={busy || !party.length} aria-label={`Fight: ${a.name}`} onClick={() => void meet(a)}>{last ? "Fight again" : "Approach"}</Button>}
                 </li>
               );
             })}
