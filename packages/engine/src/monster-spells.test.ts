@@ -75,6 +75,14 @@ describe("monster spellcasting", () => {
     expect(later.some((x) => x.spell === "blast-globe")).toBe(false);
     expect(later.find((x) => x.spell === "star-needles")?.pool).toBe("slot:2");
   });
+  it("a damage type the caster chooses: one from the spell's list that players rarely resist", () => {
+    const c = parseCasting(sage, lookup);
+    const pick = (types?: SpellDamage["types"]) => castOptions(c, {}, spells, new Map([...damage, ["ember-dart", { ...damage.get("ember-dart")!, parts: [{ dice: "1d10" }], types }]]))
+      .find((x) => x.spell === "ember-dart")!.entry.attack!.damage[0]!.type;
+    expect(pick(["fire", "cold", "acid"])).toBe("cold");
+    expect(pick(["fire"])).toBe("fire");
+    expect(pick(undefined)).toBe("force");
+  });
 });
 
 const U = (uid: string, x: number, y: number, more: Partial<Unit> = {}): Unit =>

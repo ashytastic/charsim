@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Effect } from "@cs/schema";
+import { DAMAGE_TYPES, type Effect, type SpellDamage } from "@cs/schema";
 import {
   dropConc, hpOutcome, sumParts, takeDamage, takeHealing, type HpEvent,
   ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
@@ -253,7 +253,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     queryFn: async () => ((await supabase.rpc("campaign_enemies", { p_campaign: campaignId })).data ?? []) as unknown as EnemyRow[],
   });
   const foes: (Foe & { down: boolean; encounterName: string })[] = (enemiesQ.data ?? []).map((e) => ({ encounter: e.encounter_id, uid: e.uid, name: e.name, down: e.down, encounterName: e.encounter_name }));
-  const [asking, setAskingRaw] = useState<{ title: string; hint?: string; attack?: boolean; confirm: (t: Target[]) => void } | null>(null);
+  const [asking, setAskingRaw] = useState<{ title: string; hint?: string; attack?: boolean; types?: readonly string[]; type?: string; confirm: (t: Target[], type?: string) => void } | null>(null);
   const setAsking = (a: typeof asking) => { if (a) void enemiesQ.refetch(); setAskingRaw(a); };
   const [entering, setEntering] = useState<Entry | null>(null);
   const edit = { set: (fn: (c: CharacterData) => CharacterData) => update((dr) => ({ ...dr, data: fn(dr.data) })) };
@@ -384,13 +384,17 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
 
   /** The slot level each spell was last cast at, so "Roll again" (Spiritual Weapon's bonus action, Moonbeam's turns) matches it. */
   const castAt = useRef<Record<string, number>>({});
+  /** The damage type picked for a spell that lets the caster choose it (Chromatic Orb), kept for its later rolls. */
+  const chosenType = useRef<Record<string, string>>({});
+  const typesToChoose = (sd?: SpellDamage) => (sd?.kind === "damage" && sd.parts.some((x) => !x.type) ? sd.types ?? DAMAGE_TYPES : undefined);
   /**
    * Roll a spell's damage or healing (spell-damage data) and deal it out: yourself here, party members through their own
    * sheets, enemies as a note for the DM. One roll covers every target (PHB p. 196); darts and rays go to a single target.
    */
   const spellHp = (sid: string, level: number, c: Derived["casters"][number], targets: Target[], lines: Line[], atk?: { line: Line; nat?: number }, entered?: Record<string, number | boolean>): ((x: Proto) => Proto) => {
     const s = content.spells.get(sid)!, sd = content.spellDamage.get(sid)!;
-    const roll = spellRoll(sd, s.level, level, d.level, d.abilities[c.ability].mod);
+    const rolled0 = spellRoll(sd, s.level, level, d.level, d.abilities[c.ability].mod);
+    const roll = sd.kind === "damage" && chosenType.current[sid] ? { ...rolled0, parts: rolled0.parts.map((x) => ({ ...x, type: x.type ?? chosenType.current[sid] })) } : rolled0;
     const healing = sd.kind === "healing" && !sd.multiplier;
     const what = sd.kind === "healing" ? (sd.multiplier ? "Damage to you" : "Healing") : "Damage";
     const show = (crit: boolean) => roll.parts.map((x) => `${crit ? doubleDice(x.expr) : x.expr}${x.type ? ` ${x.type}` : ""}`).join(" + ");
@@ -462,7 +466,8 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     let next = (x: Proto) => x;
     for (const ev of events) {
       const total = sumParts(ev);
-      const step = deal(ev, real, lines, `${total}${healing ? " healing" : " damage"}${ev.attack ? ` if attack ${ev.attack.total} hits` : ""}${saveText}`);
+      const types = [...new Set(ev.parts.flatMap((x) => (x.type ? [x.type] : [])))].join(" and ");
+      const step = deal(ev, real, lines, `${total}${healing ? " healing" : types ? ` ${types} damage` : " damage"}${ev.attack ? ` if attack ${ev.attack.total} hits` : ""}${saveText}`);
       const prev = next; next = (x) => step(prev(x));
     }
     return next;
@@ -534,7 +539,13 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       setPlay((pl) => ({ ...pl, pactUsed: pl.pactUsed + 1 }));
       lines.push(info(`Pact slot (${ordinal(d.pact!.level)} level)`, `${d.pact!.slots - data.play.pactUsed - 1}/${d.pact!.slots} left`));
     } else if (slot === "ritual") lines.push(info("Ritual", "No slot used · takes 10 minutes longer"));
-    else if (slot !== "free") {
+    else if (slot.startsWith("innate:")) {
+      // a racial or feat spell: no slot, at its own level, once per rest when it says so
+      const [, lvl, usage] = slot.split(":");
+      level = Number(lvl) || s.level;
+      if (usage === "per-rest") setPlay((pl) => ({ ...pl, resourcesUsed: { ...pl.resourcesUsed, [`innate:${sid}`]: 1 } }));
+      lines.push(info(level > s.level ? `Innate (${ordinal(level)} level)` : "Innate", usage === "per-rest" ? "No slot · used until you finish a rest" : "No slot needed"));
+    } else if (slot !== "free") {
       const i = Number(slot) - 1;
       level = i + 1;
       setPlay((pl) => { const u = [...pl.slotsUsed]; u[i] = (u[i] ?? 0) + 1; return { ...pl, slotsUsed: u }; });
@@ -582,13 +593,15 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     const fx = content.spellEffects.get(sid);
     if (fx?.target === "self") return performCast(sid, slot, c, [{ kind: "self" }]);
     if (!fx && s.range.kind === "self" && !content.spellDamage.has(sid)) return performCast(sid, slot, c, [{ kind: "none" }]);
-    setAsking({ title: `Cast ${s.name}`, hint: fx ? summarize(fx) || fx.note : undefined, confirm: (t) => performCast(sid, slot, c, t) });
+    setAsking({ title: `Cast ${s.name}`, hint: fx ? summarize(fx) || fx.note : undefined, types: typesToChoose(content.spellDamage.get(sid)), type: chosenType.current[sid],
+      confirm: (t, type) => { if (type) chosenType.current[sid] = type; performCast(sid, slot, c, t); } });
   };
   /** Roll a spell's damage or healing again without a slot: a later hit, a new turn in the area, a bonus-action attack. */
   const rollAgain = (sid: string, c: Derived["casters"][number]) => {
     const s = content.spells.get(sid), sd = content.spellDamage.get(sid); if (!s || !sd) return;
     const level = castAt.current[sid] ?? s.level;
-    setAsking({ title: `Roll ${s.name}${s.level ? ` (${ordinal(level)} level)` : ""}`, hint: sd.kind === "healing" ? "Who regains hit points?" : "Who takes the damage?", confirm: (t) => {
+    setAsking({ title: `Roll ${s.name}${s.level ? ` (${ordinal(level)} level)` : ""}`, hint: sd.kind === "healing" ? "Who regains hit points?" : "Who takes the damage?", types: typesToChoose(sd), type: chosenType.current[sid], confirm: (t, type) => {
+      if (type) chosenType.current[sid] = type;
       const lines: Line[] = [];
       const atk = sd.attack ? dice.d20("Spell attack", c.attack, "attack") : undefined;
       if (atk) lines.push(atk.line);
@@ -1245,6 +1258,7 @@ function Actions({ d, base, data, p, setP, setPlay, dice, content, edit, aim }: 
   const restore = (kind: "short" | "long") => setPlay((pl) => ({
     ...pl, pactUsed: 0, slotsUsed: kind === "long" ? [] : pl.slotsUsed,
     resourcesUsed: Object.fromEntries(Object.entries(pl.resourcesUsed).filter(([rid]) => {
+      if (rid.startsWith("innate:")) return kind === "short" && d.innateSpells.find((x) => `innate:${x.spell}` === rid)?.recharge !== "short-rest";
       const r = resources.find((x) => x.id === rid);
       return r && (kind === "short" ? r.recharge !== "short-rest" : !["short-rest", "long-rest", "dawn", "dusk"].includes(r.recharge));
     })),
@@ -1488,6 +1502,19 @@ function FeaturesPanel({ d }: { d: Derived }) {
   );
 }
 
+/**
+ * The spellcasting numbers for a racial or feat spell: its own ability (a class's when it says "class"; the best mental
+ * ability when the feat let the player choose, or when no ability is given), DC 8 + proficiency + modifier.
+ */
+function innateCaster(s: Derived["innateSpells"][number], d: Derived): Derived["casters"][number] {
+  const mental = (["int", "wis", "cha"] as const).reduce((a, b) => (d.abilities[b].mod > d.abilities[a].mod ? b : a));
+  const ability = (ABILITIES as readonly string[]).includes(s.ability ?? "") ? s.ability as (typeof ABILITIES)[number]
+    : s.ability === "class" && d.casters[0] ? d.casters[0].ability : mental;
+  const mod = d.abilities[ability].mod;
+  return { id: `innate:${s.spell}`, name: s.origin, classId: "", ability, dc: 8 + d.prof + mod, attack: d.prof + mod, preparation: "known", cantrips: 0,
+    maxSpellLevel: 9, lists: [], extraSpells: [], ritual: "", progression: "pact", classLevel: d.level };
+}
+
 function SpellsPanel({ d, base, data, content, p, cast, rollAgain, dice }: { d: Derived; base: Derived; data: CharacterData; content: Content; p: Proto; cast: (sid: string, slot: string, c: Derived["casters"][number]) => void; rollAgain: (sid: string, c: Derived["casters"][number]) => void; dice: Dice }) {
   const free = (lvl: number) => d.slots.map((n, i) => ({ level: i + 1, left: n - (data.play.slotsUsed[i] ?? 0) })).filter((s) => s.level >= lvl && s.left > 0);
   const pactOk = (lvl: number) => !!d.pact && d.pact.level >= lvl && data.play.pactUsed < d.pact.slots;
@@ -1548,7 +1575,22 @@ function SpellsPanel({ d, base, data, content, p, cast, rollAgain, dice }: { d: 
         })}
         {d.innateSpells.length > 0 && (
           <div className="text-sm"><p className="font-medium">Other spells</p>
-            <ul className="text-muted">{d.innateSpells.map((s) => <li key={s.spell + s.origin}>{content.name("spell", s.spell)} <span className="text-xs text-subtle">({s.origin}{s.usage ? `, ${s.usage}` : ""})</span></li>)}</ul>
+            <ul className="space-y-1 text-muted" aria-label="Other spells">{d.innateSpells.map((s) => {
+              const sp = content.spells.get(s.spell);
+              const c = innateCaster(s, d);
+              const used = s.usage === "per-rest" && (data.play.resourcesUsed[`innate:${s.spell}`] ?? 0) > 0;
+              const castable = sp && s.usage !== "spellbook" && (s.usage !== "ritual-only" || sp.ritual) && !(d.casters.length && ["known", "always-prepared"].includes(s.usage) && sp.level > 0);
+              return (
+                <li key={s.spell + s.origin} className="flex flex-wrap items-center gap-2">
+                  <span>{content.name("spell", s.spell)} <span className="text-xs text-subtle">({s.origin}{s.usage ? `, ${s.usage.replace(/-/g, " ")}` : ""}{used ? ", used" : ""})</span></span>
+                  {content.spellDamage.has(s.spell) && <span className="text-[0.7rem] font-medium text-rose-600 dark:text-rose-400">{content.spellDamage.get(s.spell)!.kind === "healing" ? "heal" : "dmg"}</span>}
+                  {castable && <Button variant="secondary" className="px-2 py-0.5 text-xs" disabled={used} aria-label={`Cast ${sp.name} (${s.origin})`}
+                    onClick={() => cast(s.spell, `innate:${s.castLevel ?? sp.level}:${s.usage}`, c)}>{used ? "Used" : "Cast"}</Button>}
+                  {castable && content.spellDamage.get(s.spell)?.when === "later" && <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => rollAgain(s.spell, c)}>Roll {content.spellDamage.get(s.spell)!.kind === "healing" ? "healing" : "damage"}</Button>}
+                </li>
+              );
+            })}</ul>
+            <p className="text-xs text-subtle">Spell attack and save DC from the trait's spellcasting ability.</p>
           </div>
         )}
         {p.concentration && <p className="text-xs text-subtle">Concentrating on {p.concentration}. Casting another concentration spell ends it.</p>}
@@ -1667,12 +1709,16 @@ function BuffsPanel({ p, setP, content, dice, applyCustom, receive }: { p: Proto
 }
 
 /** "Who is it for?": yourself, party members, an enemy (the DM tracks enemies), or no one in particular. */
-function TargetDialog({ title, hint, self, allies, foes, attack, confirm, close }: {
+function TargetDialog({ title, hint, self, allies, foes, attack, types, type: type0, confirm, close }: {
   title: string; hint?: string; self: string; allies: { id: string; name: string }[]; foes: (Foe & { down: boolean; encounterName: string })[];
   /** A weapon attack: no "yourself" or "no one". */
-  attack?: boolean; confirm: (t: Target[]) => void; close: () => void;
+  attack?: boolean;
+  /** A spell whose damage type the caster chooses: the types to pick from (and the one picked last time). */
+  types?: readonly string[]; type?: string;
+  confirm: (t: Target[], type?: string) => void; close: () => void;
 }) {
   const [picked, setPicked] = useState<string[]>([]);
+  const [type, setType] = useState(type0 && types?.includes(type0) ? type0 : types?.[0]);
   const toggle = (k: string) => setPicked((x) => (k === "none" ? (x.includes("none") ? [] : ["none"]) : x.includes(k) ? x.filter((y) => y !== k) : [...x.filter((y) => y !== "none"), k]));
   const options: [string, string, string?][] = [
     ...(attack ? [] : [["self", `Yourself (${self})`] as [string, string]]),
@@ -1689,7 +1735,7 @@ function TargetDialog({ title, hint, self, allies, foes, attack, confirm, close 
       if (k.startsWith("foe:")) { const f = foes.find((x) => `foe:${x.encounter}:${x.uid}` === k)!; return { kind: "enemy", foe: { encounter: f.encounter, uid: f.uid, name: f.name } }; }
       return { kind: "ally", id: k.slice(5), name: allies.find((a) => a.id === k.slice(5))?.name ?? "Ally" };
     });
-    close(); confirm(t);
+    close(); confirm(t, type);
   };
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={title} onClick={close}>
@@ -1699,6 +1745,11 @@ function TargetDialog({ title, hint, self, allies, foes, attack, confirm, close 
           <p className="text-sm text-muted">Who is it for? Pick one or more.</p>
           {hint && <p className="mt-1 text-xs text-sky-700 dark:text-sky-300">{hint}</p>}
         </div>
+        {types && (
+          <Select label="Damage type" value={type} onChange={(e) => setType(e.target.value)}>
+            {types.map((x) => <option key={x} value={x}>{x[0]!.toUpperCase() + x.slice(1)}</option>)}
+          </Select>
+        )}
         <ul className="divide-y divide-line rounded-md border border-line">
           {options.map(([k, label, note]) => (
             <li key={k}><label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-raised">

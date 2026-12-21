@@ -290,6 +290,8 @@ export const SpellDamage = z.object({
   kind: z.enum(["damage", "healing"]),
   /** One roll; several parts add up (Flame Strike: 4d6 fire + 4d6 radiant). No type = the type the caster chooses. */
   parts: z.array(z.object({ dice: DamageDice, type: DamageType.optional(), mod: z.boolean().optional() })).min(1),
+  /** The damage types the caster picks from for the parts with no type (Chromatic Orb: acid, cold, fire...). */
+  types: z.array(DamageType).min(1).optional(),
   /** Healing: add the spellcasting ability modifier (Cure Wounds). */
   addMod: z.boolean().optional(),
   /** Healing that restores every hit point (Power Word Heal). */

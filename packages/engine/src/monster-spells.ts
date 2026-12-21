@@ -13,6 +13,9 @@
 import type { SpellEffect, Ability, Monster, Spell, SpellDamage, StatEntry } from "@cs/schema";
 import type { DamagePart } from "./combat.ts";
 
+/** Damage types characters often resist (racial traits, common magic): a monster choosing a type avoids them. */
+const RESISTED_OFTEN = new Set(["fire", "poison", "necrotic"]);
+
 export type CastPool = { key: string; label: string; max: number };
 export type MonsterSpell = {
   /** As printed (cleaned); spell = the matched spell id. */
@@ -221,10 +224,12 @@ export function castOptions(c: MonsterCasting, used: Record<string, number> | un
         const tier = s.level === 0 ? 1 + (ms.casterLevel >= 5 ? 1 : 0) + (ms.casterLevel >= 11 ? 1 : 0) + (ms.casterLevel >= 17 ? 1 : 0) : 1;
         const steps = d.upcast ? Math.floor(above / (d.upcast.every ?? 1)) : 0;
         const count = (d.count ?? 1) * (d.count && s.level === 0 ? tier : 1) + (d.upcast?.count ?? 0) * steps;
+        // a type the caster chooses (Chromatic Orb): one players rarely resist
+        const chosen = d.types?.find((t) => !RESISTED_OFTEN.has(t)) ?? d.types?.[0] ?? "force";
         const parts = d.parts.map((p, i) => {
           let dice = s.level === 0 && !d.count ? scaleDice(p.dice, tier) : p.dice;
           if (i === 0 && d.upcast?.dice && steps) dice = addDice(dice, d.upcast.dice, steps);
-          return { average: averageOf(dice), dice: dice.replace(/\s+/g, ""), type: p.type ?? "force" };
+          return { average: averageOf(dice), dice: dice.replace(/\s+/g, ""), type: p.type ?? chosen };
         });
         if (d.kind === "healing") {
           // the caster's spellcasting modifier, from its save DC (8 + proficiency + modifier; proficiency by caster level)
