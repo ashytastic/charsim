@@ -51,7 +51,7 @@ export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet, spells, c
     <Card title={`${c.name}'s turn`} actions={c.kind !== "lair" && c.hp !== undefined ? <span className="text-sm text-muted">HP {c.hp}/{c.maxHp}{c.ac !== undefined ? ` · AC ${c.ac}` : ""}</span> : undefined}>
       <div className="space-y-3">
         {c.kind === "pc" && <p className="text-sm text-muted">Players act from their own sheet; their attacks and spells on monsters arrive here.{sheet && <> <Link to={sheet} className="text-accent hover:underline">Open the sheet</Link></>}</p>}
-        {c.kind === "lair" && <p className="text-sm text-muted">Lair actions: the lair's text is in the monster's lore.</p>}
+        {c.kind === "lair" && <p className="text-sm text-muted">Lair actions: pick one in the lair's row of the initiative order.</p>}
         {c.kind === "monster" && !m && <p className="text-sm text-muted">This monster's stat block isn't loaded.</p>}
         {(m || legendaryOthers.length > 0) && targetPicker}
         {m && (<>

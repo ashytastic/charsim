@@ -1,4 +1,4 @@
-import type { Ability, Monster } from "@cs/schema";
+import type { Ability, Lair, Monster } from "@cs/schema";
 import { rollDice, type Group, type Rng } from "./encounters.ts";
 
 /**
@@ -40,6 +40,8 @@ export type Combatant = {
    */
   concentration?: { name: string; castUid: string; targets: string[]; condition?: string };
   note?: string;
+  /** Lair actions used (lairs combatant): "lair-id:option" of last round, and those used since the last full cycle. */
+  lairUsed?: { last?: string; round?: number; done: string[] };
   /** Hidden from the order (fled, dead, not yet arrived) but kept. */
   out?: boolean;
 };
@@ -365,3 +367,43 @@ export function rollMonsterTest(c: Combatant, m: Monster, t: MonsterTest, mode: 
   const dice = net === "normal" ? `d20 ${d20}` : `d20 ${a}/${b} ${net}`;
   return { total, line: `${c.name}: ${what} ${total} (${dice}${bonus ? ` ${bonus < 0 ? "−" : "+"} ${Math.abs(bonus)}` : ""}${extra.text})${d20 === 20 ? ", natural 20" : d20 === 1 ? ", natural 1" : ""}` };
 }
+
+/** The lairs of the creatures in this fight that are still in it (a lair acts only while its creature does). */
+export function lairsInFight(state: CombatState, lairs: Lair[]): Lair[] {
+  const here = new Set(state.combatants.filter((c) => c.kind === "monster" && !c.out && (c.hp === undefined || c.hp > 0) && c.monster).map((c) => c.monster!));
+  return lairs.filter((l) => l.monsters.some((m) => here.has(m)));
+}
+/** Options a lair may use this round: not last round's (most lairs), and none repeated before all were used (cycle). */
+export function lairChoices(l: Lair, used: Combatant["lairUsed"], round: number): number[] {
+  const key = (i: number) => `${l.id}:${i}`;
+  const lastRound = used?.round === round - 1 ? used.last : undefined;
+  const done = l.cycle ? new Set(used?.done ?? []) : new Set<string>();
+  const all = l.options.map((_, i) => i);
+  if (l.cycle && all.every((i) => done.has(key(i)))) done.clear();
+  return all.filter((i) => key(i) !== lastRound && !done.has(key(i)));
+}
+/** Record a lair option as used this round. */
+export function useLair(c: Combatant, l: Lair, option: number, round: number): Combatant {
+  const key = `${l.id}:${option}`;
+  const prior = c.lairUsed?.done ?? [];
+  const cycleDone = l.cycle && l.options.every((_, i) => prior.includes(`${l.id}:${i}`));
+  return { ...c, lairUsed: { last: key, round, done: [...(cycleDone ? prior.filter((k) => !k.startsWith(`${l.id}:`)) : prior), key] } };
+}
+/**
+ * The monster AI's lair action: an option that rolls damage first, then one with a save, then anything allowed; the
+ * demilich-style d20 gate first. Returns undefined when nothing happens this round.
+ */
+export function pickLair(lairs: Lair[], used: Combatant["lairUsed"], round: number, rng: Rng): { lair: Lair; option: number; gate?: number } | undefined {
+  const l = lairs[0];
+  if (!l) return undefined;
+  let gate: number | undefined;
+  if (l.minRoll) { gate = rollDice("d20", rng); if (gate < l.minRoll) return { lair: l, option: -1, gate }; }
+  const can = lairChoices(l, used, round);
+  if (!can.length) return undefined;
+  const score = (i: number) => (l.options[i]!.damage ? 3 : l.options[i]!.save ? 2 : 1);
+  const best = Math.max(...can.map(score));
+  const top = can.filter((i) => score(i) === best);
+  return { lair: l, option: top[Math.floor(rng() * top.length)]!, ...(gate !== undefined ? { gate } : {}) };
+}
+/** How many of the party a lair option reaches when the AI aims it (one; an area catches two; everyone). */
+export const lairReach = (o: Lair["options"][number], party: number) => (o.reach === "all" ? party : o.reach === "area" ? Math.min(2, party) : Math.min(1, party));

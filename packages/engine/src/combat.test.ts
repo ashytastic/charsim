@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Monster } from "@cs/schema";
+import type { Lair, Monster } from "@cs/schema";
 import {
-  addCharacter, addLair, addMonsters, applyCombatEvent, monsterTestBonus, rollMonsterTest, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, foesStanding, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
+  addCharacter, addLair, addMonsters, applyCombatEvent, monsterTestBonus, rollMonsterTest, lairChoices, lairsInFight, pickLair, useLair, rollDamage, rollMonsterAttack, useAbility, combatOrder, damageCombatant, foesStanding, healCombatant, newCombat, nextTurn, previousTurn, removeCombatant, updateCombatant,
 } from "./combat.ts";
 import { mulberry32 } from "./generator.ts";
 
@@ -187,5 +187,34 @@ describe("monster saves and checks from the tracker", () => {
     expect(rollMonsterTest({ ...c, conditions: ["poisoned"] }, scout, { kind: "check", ability: "wis", skill: "perception" }, "advantage", seq).total).toBe(24);
     const baned = { ...c, effects: [{ castUid: "x", name: "Bane", from: "Cleric", summary: "", dice: { die: "1d4", sign: -1 as const, on: ["save"] } }] };
     expect(rollMonsterTest(baned, scout, { kind: "save", ability: "dex" }, "normal", () => 0.5).line).toBe("Scout: Dexterity save 14 (d20 11 + 6 − 3 (Bane))");
+  });
+});
+
+describe("lair actions", () => {
+  // an invented lair (no book text)
+  const opt = (text: string, more: Partial<Lair["options"][number]> = {}) => ({ text, ...more });
+  const lair = { id: "mire", name: "Mire", monsters: ["goblin"], rule: "", options: [
+    opt("Fog rises."), opt("Mud grabs.", { save: { ability: "str", dc: 12, half: false } }), opt("Bubbles burst.", { save: { ability: "con", dc: 12, half: true }, damage: [{ average: 7, dice: "2d6", type: "acid" }], reach: "area" }),
+  ] } as Lair;
+  const cycling = { ...lair, id: "eye", cycle: true } as Lair;
+  it("only lairs whose creature is still in the fight", () => {
+    const s = addMonsters(newCombat(), [{ monster: "goblin", count: 1 }], monsters, mulberry32(1));
+    expect(lairsInFight(s, [lair]).map((l) => l.id)).toEqual(["mire"]);
+    expect(lairsInFight({ ...s, combatants: s.combatants.map((c) => ({ ...c, hp: 0 })) }, [lair])).toEqual([]);
+  });
+  it("no option twice in a row; cycling lairs use every option before repeating", () => {
+    const c = { uid: "l", kind: "lair" as const, name: "Lair", dex: -99, conditions: [] };
+    let x = useLair(c, lair, 2, 1);
+    expect(lairChoices(lair, x.lairUsed, 2)).toEqual([0, 1]);
+    expect(lairChoices(lair, x.lairUsed, 3)).toEqual([0, 1, 2]); // a round went by
+    x = useLair(useLair(c, cycling, 0, 1), cycling, 1, 2);
+    expect(lairChoices(cycling, x.lairUsed, 5)).toEqual([2]);
+    x = useLair(x, cycling, 2, 3);
+    expect(lairChoices(cycling, x.lairUsed, 4)).toEqual([0, 1]); // all used: a new cycle, but not last round's
+  });
+  it("the AI picks damage, then a save; a d20 gate can stop it", () => {
+    expect(pickLair([lair], undefined, 1, () => 0.5)?.option).toBe(2);
+    expect(pickLair([lair], { last: "mire:2", round: 1, done: [] }, 2, () => 0.5)?.option).toBe(1);
+    expect(pickLair([{ ...lair, minRoll: 11 }], undefined, 1, () => 0.1)).toMatchObject({ option: -1, gate: 3 });
   });
 });

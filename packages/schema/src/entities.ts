@@ -282,6 +282,35 @@ export const SpellEffect = z.object({
 });
 export type SpellEffect = z.infer<typeof SpellEffect>;
 
+/**
+ * A legendary creature's lair actions (initiative count 20, losing ties): one option per round. The numbers each option
+ * states (a save, damage, an attack roll) let the tracker roll it, and the monster AI pick one when monsters act alone.
+ */
+export const Lair = z.object({
+  id: Id,
+  name: Text,
+  /** The creatures whose lair this is. */
+  monsters: z.array(Id).min(1),
+  /** How often each option may be used ("can't use the same effect two rounds in a row"). */
+  rule: Text,
+  /** No repeat until every option was used (beholders). */
+  cycle: z.boolean().optional(),
+  /** A d20 roll first: lair actions only on this or higher (demilich: 11). */
+  minRoll: z.number().int().min(2).max(20).optional(),
+  options: z.array(z.object({
+    text: Text,
+    save: z.object({ ability: Ability, dc: z.number().int(), half: z.boolean() }).optional(),
+    attack: z.object({ toHit: z.number().int() }).optional(),
+    damage: z.array(z.object({ average: z.number().int(), dice: z.string(), type: DamageType })).optional(),
+    /** The condition a failed save imposes (prone, restrained...). */
+    condition: z.string().optional(),
+    /** Who it reaches: one creature, an area (a few), or everyone in range. */
+    reach: z.enum(["one", "area", "all"]).optional(),
+  })).min(1),
+  source: SourceRef,
+});
+export type Lair = z.infer<typeof Lair>;
+
 /** A spell's damage or healing roll (living sheet: rolled from the cast toast, applied to chosen party members). */
 const DamageDice = z.string().regex(/^\d+(d\d+)?( \+ \d+)?$/);
 export const SpellDamage = z.object({

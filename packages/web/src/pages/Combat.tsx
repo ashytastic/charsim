@@ -9,11 +9,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  normalizeSettings, fateTriggers, monsterTestBonus, rollMonsterTest, skillAbility, type MonsterTest, ABILITIES, SKILLS, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
+  normalizeSettings, fateTriggers, monsterTestBonus, rollMonsterTest, skillAbility, type MonsterTest, lairChoices, lairReach, lairsInFight, pickLair, useLair, ABILITIES, SKILLS, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, endFight, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
   castOptions, parseCasting, planLegendary, spellIndex, tacticsFor, type MonsterCasting, type SpellCast,
 } from "@cs/engine";
-import { CONDITIONS, DAMAGE_TYPES, type AdventureFlow, type Monster, type StatEntry } from "@cs/schema";
+import { CONDITIONS, DAMAGE_TYPES, type AdventureFlow, type Lair, type Monster, type StatEntry } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
 import { useCampaignContent, useCollection, useMonsters } from "../lib/content";
 import { saveFlow } from "../lib/flow";
@@ -196,6 +196,8 @@ export default function Combat() {
 
   // the battle map this fight is on (tokens linked to its creatures): the monster AI plans on it
   const maps = useCampaignMaps(id);
+  // lair actions of the legendary creatures in this fight (private content)
+  const lairData = useCollection<Lair>("lairs", true);
   const leniency = normalizeSettings(campaign.data?.settings).leniency;
   const fate = useFate(id, leniency);
   const battleMap = battleMapOf(maps.data, state);
@@ -260,6 +262,15 @@ export default function Combat() {
     const t = setTimeout(() => legendaryAfter.current?.(ended), 400);
     return () => clearTimeout(t);
   }, [auto, leading, state?.active, state?.round]); // eslint-disable-line react-hooks/exhaustive-deps
+  // monsters acting by themselves: the lair takes its action on initiative count 20, then passes
+  const lairTurn = useRef<((lairUid: string) => void) | null>(null);
+  useEffect(() => {
+    if (!auto || !leading || !state?.active || !state.round) return;
+    const c = state.combatants.find((x) => x.uid === state.active);
+    if (c?.kind !== "lair") return;
+    const t = setTimeout(() => lairTurn.current?.(c.uid), 600);
+    return () => clearTimeout(t);
+  }, [auto, state?.active, state?.round]); // eslint-disable-line react-hooks/exhaustive-deps
   // assisted: a monster that's down or out passes its turn
   useEffect(() => {
     if (!auto || !leading || !state?.active || !state.round) return;
@@ -404,7 +415,7 @@ export default function Combat() {
   // assisted: a monster's roll resolves on its picked targets; an attack's saving-throw rider follows when the attack hits
   autoResolve.current = (r: Roll) => {
     const from = state.combatants.find((c) => c.uid === r.fromUid);
-    if (from?.kind !== "monster") return;
+    if (from?.kind !== "monster" && from?.kind !== "lair") return;
     const targets = r.targets?.length ? r.targets : r.target ? [r.target] : [];
     if (!targets.length) return;
     resolve(r, targets);
@@ -455,6 +466,36 @@ export default function Combat() {
     const pcs = k.targets.map((u) => state.combatants.find((x) => x.uid === u)).filter((x): x is Combatant => x?.kind === "pc" && !!x.character);
     if (k.condition && pcs.length) void supabase.from("character_hp_events").insert(pcs.map((t) => ({ character_id: t.character!, campaign_id: id, from_name: caster.slice(0, 100), event: { kind: "condition-end", spell: `${caster}'s ${k.name}`, parts: [], condition: k.condition } as unknown as NonNullable<Json> })));
     if (pcs.length) void supabase.from("character_effects").delete().eq("effect->>castUid", k.castUid);
+  };
+  const lairsHere = lairsInFight(state, lairData.data ?? []);
+  /** A lair action: remembered (no repeats), logged, and its save or attack rolled like a monster's, at `targets` if given. */
+  const lairAct = (lairUid: string, l: Lair, i: number, targets?: string[]) => {
+    const o = l.options[i]!;
+    const first = o.text.split(/(?<=\.)\s/)[0]!;
+    set((s) => ({ ...updateCombatant(s, lairUid, (x) => useLair(x, l, i, s.round)), log: [...(s.log ?? []), `Lair action (${l.name}): ${first}`].slice(-50) }));
+    const name = first.length > 70 ? `${first.slice(0, 67)}…` : first;
+    const base = { from: l.name, fromUid: lairUid, name, magical: true };
+    if (o.attack && o.damage) {
+      const rs: Roll[] = (targets?.length ? targets : [undefined]).map((t, k) => {
+        const a = rollMonsterAttack({ toHit: o.attack!.toHit, damage: o.damage! }, cryptoRng);
+        return { ...base, key: Date.now() + Math.random() + k, parts: a.miss ? [] : a.parts, attack: a, ...(t ? { target: t } : {}) };
+      });
+      setRolls((x) => [...rs, ...x].slice(0, 20));
+    } else if (o.save) {
+      setRolls((x) => [{ ...base, key: Date.now() + Math.random(), parts: rollDamage(o.damage ?? [], cryptoRng), save: { ability: o.save!.ability, dc: o.save!.dc, half: o.save!.half },
+        ...(o.condition ? { condition: o.condition, conditionNote: "a lair action: its text says how it ends" } : {}), ...(targets?.length ? { targets } : {}) }, ...x].slice(0, 20));
+    }
+    setNote(`Lair action (${l.name}): ${first}`);
+  };
+  lairTurn.current = (lairUid: string) => {
+    const lc = state.combatants.find((x) => x.uid === lairUid);
+    const pick = lc && pickLair(lairsHere, lc.lairUsed, state.round, cryptoRng);
+    if (pick && pick.option >= 0) {
+      const o = pick.lair.options[pick.option]!;
+      const pcs = state.combatants.filter((x) => x.kind === "pc" && !x.out && x.character && (party.get(x.character)?.hp ?? 0) > 0).map((x) => x.uid).sort(() => cryptoRng() - 0.5);
+      lairAct(lairUid, pick.lair, pick.option, o.save || o.attack ? pcs.slice(0, lairReach(o, pcs.length)) : undefined);
+    } else if (pick) set((s) => ({ ...s, log: [...(s.log ?? []), `Lair (${pick.lair.name}): d20 ${pick.gate}, nothing happens this round`].slice(-50) }));
+    advanceFrom(lairUid);
   };
   legendaryAfter.current = (ended: string) => {
     if (!battleMap) return;
@@ -606,6 +647,7 @@ export default function Combat() {
                   pendingHp={pendingFor(c.character)} set={(fn) => set((s) => updateCombatant(s, c.uid, fn))} remove={() => set((s) => removeCombatant(s, c.uid))}
                   sendHp={(kind, n, type) => void sendHp(c, kind, n, type)} sheet={c.character ? `/character/${c.character}/play` : undefined}
                   roll={(e, mode, cost, opts) => roll(c, e, mode, cost, opts)}
+                  lairs={c.kind === "lair" ? lairsHere : undefined} round={state.round} useLairOption={(l, i) => lairAct(c.uid, l, i)}
                   test={(t, mode) => { if (!m) return; const r = rollMonsterTest(c, m, t, mode, cryptoRng); setNote(r.line); set((s) => ({ ...s, log: [...(s.log ?? []), r.line].slice(-50) })); }} />
               );
             })}
@@ -787,11 +829,13 @@ function RollRow({ r, targets, send, rider, dismiss }: {
   );
 }
 
-function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, sheet, roll, test }: {
+function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, sheet, roll, test, lairs, round, useLairOption }: {
   c: Combatant; pc?: PcView; m?: Monster; active: boolean; open: boolean; toggle: () => void;
   pendingHp: number; set: (fn: (c: Combatant) => Combatant) => void; remove: () => void; sendHp: (kind: "damage" | "healing", n: number, type?: string) => void; sheet?: string;
   roll: (e: StatEntry, mode: RollMode, cost?: number, opts?: RollOpts) => void;
   test: (t: MonsterTest, mode: RollMode) => void;
+  /** The lair row: the lairs of the creatures in the fight, and using one of their options. */
+  lairs?: Lair[]; round: number; useLairOption: (l: Lair, i: number) => void;
 }) {
   const [rounds, setRounds] = useState("");
   const [amt, setAmt] = useState("");
@@ -804,10 +848,27 @@ function Row({ c, pc, m, active, open, toggle, pendingHp, set, remove, sendHp, s
   if (c.kind === "lair") return (
     <li className={`flex flex-wrap items-center gap-3 rounded-md border border-dashed p-2 ${active ? "border-accent bg-accent/10" : "border-line"} ${c.out ? "opacity-50" : ""}`} aria-current={active ? "true" : undefined} aria-label={c.name}>
       <span className="text-xs text-subtle">Init <strong className="tabular-nums text-ink">20</strong></span>
-      <span className="flex-1 font-medium">{c.name} <span className="text-xs font-normal text-subtle">(loses ties; the lair's text is in the monster's lore)</span></span>
+      <button type="button" className="flex-1 text-left font-medium hover:text-accent" onClick={toggle} aria-expanded={open || active}>{c.name} <span className="text-xs font-normal text-subtle">(loses ties{lairs?.length ? `; ${lairs.map((l) => l.name).join(", ")}` : "; no lair of these creatures is known"})</span></button>
       <input aria-label={`Note for ${c.name}`} value={c.note ?? ""} onChange={(e) => set((x) => ({ ...x, note: e.target.value || undefined }))} placeholder="last used…" className="min-w-32 rounded-md border border-line bg-surface px-1.5 py-0.5 text-xs" />
       <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => set((x) => ({ ...x, out: !x.out }))}>{c.out ? "Back in" : "Out"}</Button>
       <Button variant="ghost" className="px-2 py-0.5 text-xs" aria-label={`Remove ${c.name}`} onClick={remove}>Remove</Button>
+      {(open || active) && lairs?.map((l) => {
+        // one lair action a round
+        const can = new Set(c.lairUsed?.round === round ? [] : lairChoices(l, c.lairUsed, round));
+        return (
+          <div key={l.id} className="w-full space-y-1 text-xs" aria-label={`Lair actions: ${l.name}`}>
+            <p className="text-subtle">{l.name}: one option{l.minRoll ? ` on a d20 roll of ${l.minRoll} or higher` : ""}. {l.rule}</p>
+            <ul className="space-y-1">
+              {l.options.map((o, i) => (
+                <li key={i} className={`flex items-start gap-2 ${can.has(i) ? "" : "opacity-50"}`}>
+                  <Button variant="secondary" className="shrink-0 px-2 py-0.5 text-xs" disabled={!can.has(i)} aria-label={`Use lair action ${i + 1} of ${l.name}`} onClick={() => useLairOption(l, i)}>Use</Button>
+                  <span>{o.save ? <strong>DC {o.save.dc} {o.save.ability.toUpperCase()}{o.damage ? ` · ${o.damage[0]!.dice} ${o.damage[0]!.type}` : ""}{o.condition ? ` · ${o.condition}` : ""}. </strong> : o.attack ? <strong>+{o.attack.toHit} to hit · {o.damage?.[0]?.dice} {o.damage?.[0]?.type}. </strong> : null}{o.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
     </li>
   );
   const apply = (kind: "damage" | "healing") => {
