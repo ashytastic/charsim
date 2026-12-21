@@ -3,7 +3,7 @@ import { Content, baseCandidates, carriedWeight } from "./content.ts";
 import { emptyCharacter, type CharacterData } from "./character.ts";
 import { derive } from "./derive.ts";
 import { spellOptions } from "./spells.ts";
-import { CHAIN_FORMS, FAMILIAR_FORMS, STEED_FORMS, companionOptions, creatureView, wildShapeLimits, wildShapeOptions } from "./forms.ts";
+import { CHAIN_FORMS, FAMILIAR_FORMS, STEED_FORMS, companionOptions, creatureView, inForm, wildShapeLimits, wildShapeOptions } from "./forms.ts";
 import type { Monster } from "@cs/schema";
 import { DEFAULT_SETTINGS } from "./settings.ts";
 import { autoPick, hasContent, loadRows } from "./load-test-content.ts";
@@ -292,6 +292,13 @@ describe.skipIf(!hasContent)("Wild Shape and companions (PHB pp. 66–69, 93, 10
     expect([v.abilities.wis.score, v.abilities.int.score]).toEqual([d.abilities.wis.score, d.abilities.int.score]);
     expect(v.abilities.wis.save).toBe(d.abilities.wis.save); // druid is proficient in Wisdom saves
     expect([v.hpMax, v.ac, v.attacks[0]!.toHit]).toEqual([11, 13, 4]);
+    // the sheet's panels in the form: the wolf's Dexterity, its Perception +3 against the druid's own
+    const f = inForm(d, v);
+    expect([f.abilities.dex.score, f.abilities.dex.mod, f.abilities.wis.score]).toEqual([15, 2, d.abilities.wis.score]);
+    expect(f.initiative).toBe(d.initiative - d.abilities.dex.mod + 2);
+    expect(f.skills.perception.bonus).toBe(Math.max(3, d.skills.perception.bonus));
+    expect(f.skills.stealth.bonus).toBeGreaterThanOrEqual(4);
+    expect(f.abilities.wis.save).toBe(d.abilities.wis.save);
   });
   it("Ranger's Companion adds proficiency and has at least 4 × ranger level hit points", () => {
     const d = make("ranger", 3, "ranger/beast-master");

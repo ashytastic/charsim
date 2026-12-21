@@ -177,3 +177,27 @@ export function creatureView(m: Monster, opts: { mode: "wild-shape"; d: Derived 
 
 /** Companions stored on a character (older rows have none). */
 export const companionsOf = (ch: CharacterData): Companion[] => ch.companions ?? [];
+
+/**
+ * The character's numbers while in a Wild Shape form, for the sheet's ability, save and skill panels: the form's
+ * Strength, Dexterity and Constitution (and the better of its saves and skills, as creatureView works out), the
+ * character's own mental scores; anything else added to a check (Jack of All Trades, a buff) is kept.
+ */
+export function inForm(d: Derived, fv: CreatureView): Derived {
+  const abilities = Object.fromEntries(ABILITIES.map((a) => {
+    const own = d.abilities[a], f = fv.abilities[a];
+    const mod = f.mod;
+    return [a, { ...own, score: f.score, mod, check: own.check - own.mod + mod, save: Math.max(f.save, own.save - own.mod + mod), saveProf: own.saveProf || f.saveProf }];
+  })) as Derived["abilities"];
+  const skills = Object.fromEntries(SKILLS.map((s) => {
+    const own = d.skills[s], a = SKILL_ABILITY[s];
+    const kept = own.bonus - d.abilities[a].mod + abilities[a].mod;
+    return [s, { ...own, bonus: Math.max(kept, fv.skills[s] ?? -99) }];
+  })) as Derived["skills"];
+  const percDelta = d.passive.perception - 10 - d.skills.perception.bonus;
+  return {
+    ...d, abilities, skills,
+    initiative: d.initiative - d.abilities.dex.mod + abilities.dex.mod,
+    passive: { ...d.passive, perception: 10 + skills.perception.bonus + percDelta },
+  };
+}

@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DAMAGE_TYPES, type Effect, type SpellDamage } from "@cs/schema";
 import {
   dropConc, hpOutcome, sumParts, takeDamage, takeHealing, type HpEvent,
-  ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, profName, signed, titleCase,
+  ABILITIES, ABILITY_NAMES, SKILLS, SKILL_ABILITY, derive, inForm, profName, signed, titleCase,
   newUid, normalizeSettings, rechargeAtDawn, spellRoll, XP_FOR_LEVEL, COMPANION_KINDS, companionOptions, companionsOf, creatureView, crText, wildShapeLimits, wildShapeOptions,
   type Companion, type CompanionKind, type CreatureView, type WildShapeState, type ActiveEffect, type CastRecord, type CharacterData, type Content, type Derived, type TurnState,
   type Foe,
@@ -213,6 +213,9 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   const monsters = useMonsters(!!p.form);
   const formMonster = p.form ? monsters.data?.find((m) => m.id === p.form!.monster) : undefined;
   const fv = formMonster ? creatureView(formMonster, { mode: "wild-shape", d }) : undefined;
+  // in Wild Shape the panels show the form's body with your mind (hit points and damage still use d and fv)
+  const shown = fv ? inForm(d, fv) : d;
+  const shownBase = formMonster ? inForm(base, creatureView(formMonster, { mode: "wild-shape", d: base })) : base;
   const live = useRef({ remote, notes: p.notes, max: d.hp.max });
   live.current = { remote, notes: p.notes, max: d.hp.max };
 
@@ -654,7 +657,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
   useEffect(() => { localStorage.setItem("sheet:panels", JSON.stringify(slots)); }, [slots]);
   const [phonePanel, setPhonePanel] = useState<PanelId | "more" | null>(null);
 
-  const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} campaignId={campaignId} d={d} base={base} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} cast={startCast} rollAgain={rollAgain} applyCustom={applyCustom} receive={receive} />;
+  const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} campaignId={campaignId} d={shown} base={shownBase} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} cast={startCast} rollAgain={rollAgain} applyCustom={applyCustom} receive={receive} />;
   const picker = (value: string, onChange: (v: string) => void, allowNone: boolean) => (
     <Select aria-label="Panel" className="py-1.5 text-sm font-medium" value={value} onChange={(e) => onChange(e.target.value)}>
       {allowNone && <option value="">— no second panel —</option>}
@@ -671,7 +674,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
 
       <div className={`grid items-start gap-4 ${desktop && slots[1] ? "grid-cols-[minmax(0,1fr)_24rem_24rem]" : tablet ? "grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]" : ""}`}>
         <div className="min-w-0 space-y-4">
-          <Header name={name} d={d} base={base} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} xpRule={xpRule} edit={edit} fv={fv} />
+          <Header name={name} d={shown} base={shownBase} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} xpRule={xpRule} edit={edit} fv={fv} />
           <Rolling physical={physical} setPhysical={setDice} mode={mode} setMode={setMode} />
           {p.form && <FormCard d={d} p={p} setP={setP} dice={dice} />}
           <TurnCard d={d} p={p} setP={setP} dice={dice} />
