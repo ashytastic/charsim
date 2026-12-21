@@ -307,3 +307,41 @@ describe.skipIf(!hasContent)("Wild Shape and companions (PHB pp. 66–69, 93, 10
     expect(companionOptions(monsters, "chain")).toHaveLength(FAMILIAR_FORMS.length + CHAIN_FORMS.length);
   });
 });
+
+describe.skipIf(!hasContent)("Customizing Your Origin: proficiency and language swaps", () => {
+  const content = hasContent ? new Content(loadRows(), { ...DEFAULT_SETTINGS, customOrigin: true }) : (null as never);
+  const elf = (choices: Record<string, string[]> = {}, custom = true) => {
+    const ch = emptyCharacter();
+    ch.race = { id: "elf", subrace: "elf/high-elf", customOrigin: custom }; ch.background = "sage"; ch.levels = [{ class: "wizard" }];
+    ch.choices = choices;
+    return derive(ch, content);
+  };
+  it("a slot per racial proficiency, kept by default and not an open issue", () => {
+    const d = elf();
+    const swaps = d.choices.filter((c) => c.kind === "origin-swap");
+    expect(swaps.map((s) => s.swapOf)).toEqual(expect.arrayContaining(["perception", "longsword", "common", "elvish"]));
+    expect(swaps.every((s) => s.selected[0] === s.swapOf)).toBe(true);
+    expect(d.issues.filter((i) => /Customizing Your Origin/.test(i) && !/racial increases/.test(i))).toEqual([]);
+    expect(elf({}, false).choices.some((c) => c.kind === "origin-swap")).toBe(false);
+  });
+  it("follows the Proficiency Swaps table", () => {
+    const d = elf();
+    const opts = (id: string) => d.choices.find((c) => c.kind === "origin-swap" && c.swapOf === id)!.options.map((o) => o.id);
+    expect(opts("perception")).toContain("performance");
+    expect(opts("perception")).not.toContain("longsword");
+    expect(opts("longsword")).toEqual(expect.arrayContaining(["dagger", "rapier", "thieves-tools"]));
+    expect(opts("elvish")).toContain("draconic");
+    expect(opts("elvish")).not.toContain("thieves-cant");
+  });
+  it("a swap replaces the proficiency on the sheet", () => {
+    const base = elf();
+    const key = (id: string) => base.choices.find((c) => c.kind === "origin-swap" && c.swapOf === id)!.key;
+    const d = elf({ [key("perception")]: ["performance"], [key("longsword")]: ["thieves-tools"], [key("elvish")]: ["draconic"] });
+    expect(d.proficiencies.skills).not.toContain("perception");
+    expect(d.proficiencies.skills).toContain("performance");
+    expect(d.proficiencies.tools).toContain("thieves-tools");
+    expect(d.proficiencies.weapons).not.toContain("longsword");
+    expect(d.proficiencies.languages).toEqual(expect.arrayContaining(["common", "draconic"]));
+    expect(d.proficiencies.languages).not.toContain("elvish");
+  });
+});

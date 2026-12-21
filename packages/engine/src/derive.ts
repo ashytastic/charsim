@@ -17,7 +17,7 @@ export const SKILLS = Object.keys(SKILL_ABILITY) as Skill[];
 
 // ------------------------------------------------------------------ output types
 
-export type ChoiceKind = "ability" | "proficiency" | "expertise" | "spell" | "option" | "feat" | "asi" | "choice" | "custom-origin";
+export type ChoiceKind = "ability" | "proficiency" | "expertise" | "spell" | "option" | "feat" | "asi" | "choice" | "custom-origin" | "origin-swap";
 export type ChoiceOption = { id: string; name: string; disabled?: boolean; hint?: string };
 export type ChoiceSlot = {
   key: string;
@@ -35,6 +35,8 @@ export type ChoiceSlot = {
   allowFeat?: boolean;
   /** For proficiency choices: the category (skill, tool, language…). */
   category?: string;
+  /** origin-swap: the racial proficiency or language this slot may replace (selected = it, when kept). */
+  swapOf?: string;
 };
 
 export type FeatureView = { key: string; id: string; name: string; text: string; source: SourceRef; origin: string; level: number };
@@ -152,6 +154,28 @@ export function derive(ch: CharacterData, content: Content): Derived {
     return c.selected;
   };
 
+  /**
+   * Customizing Your Origin (TCE p. 7-8): each racial language may become another from the list, and each racial
+   * proficiency another per the Proficiency Swaps table. A slot per proficiency, kept unless the player picks another;
+   * the effect keeps its index (so the keys of choices after it stay put) and the replacements are added after it.
+   */
+  const swapOrigin = (effects: Effect[], parentKey: string, origin: string): Effect[] => {
+    const extra: Effect[] = [];
+    const out = effects.map((e, i): Effect => {
+      if (e.type !== "proficiency" || !SWAPPABLE.has(e.category)) return e;
+      const kept: string[] = [];
+      for (const id of e.ids) {
+        const key = `swap:${parentKey}#${i}:${id}`;
+        const pick = sel(key)[0];
+        choices.push({ key, kind: "origin-swap", title: `${profName(e.category, id, content)} (${e.category})`, origin: `${origin} · Customizing Your Origin`, count: 1, level: 1, category: e.category, swapOf: id, options: [], selected: [pick ?? id] });
+        if (!pick || pick === id) kept.push(id);
+        else extra.push({ type: "proficiency", category: swapCategory(pick, content), ids: [pick] });
+      }
+      return { ...e, ids: kept };
+    });
+    return [...out, ...extra];
+  };
+
   // ---------------- walk effects (structure only; numbers are evaluated after ability scores are known)
   const provisional: FormulaScope = { level: charLevel, classLevel: 1, prof, mod: Object.fromEntries(ABILITIES.map((a) => [a, modifier(ch.abilities.base[a])])), score: { ...ch.abilities.base }, col: {} };
 
@@ -231,8 +255,9 @@ export function derive(ch: CharacterData, content: Content): Derived {
       if ((t.level ?? 1) > charLevel) continue;
       const ctx: Ctx = { classLevel: charLevel, charLevel, origin, gainedAt: t.level ?? 1 };
       features.push({ key: t.id, id: t.id, name: t.name, text: t.text, source: t.source, origin, level: t.level ?? 1 });
-      const effects = customOrigin ? t.effects.filter((e) => e.type !== "ability-bonus") : t.effects;
+      let effects = customOrigin ? t.effects.filter((e) => e.type !== "ability-bonus") : t.effects;
       if (customOrigin) for (const e of t.effects) if (e.type === "ability-bonus") racialFixed.push({ ability: e.ability, bonus: e.bonus });
+      if (customOrigin) effects = swapOrigin(effects, t.id, origin);
       walk(effects, t.id, ctx);
     }
     if (customOrigin && racialFixed.length) {
@@ -644,7 +669,7 @@ export function derive(ch: CharacterData, content: Content): Derived {
     const p = pending.find((x) => x.key === c.key)?.e;
     const owner = pending.find((x) => x.key === c.key)?.ctx.classId;
     c.options = c.options.length ? c.options : optionsFor(c, p, content, derivedLite, owner);
-    if (c.selected.length < (c.kind === "asi" ? (c.selected[0]?.startsWith("feat:") ? 1 : 2) : Math.min(c.count, c.options.filter((o) => !o.disabled).length || c.count))) {
+    if (c.kind !== "origin-swap" && c.selected.length < (c.kind === "asi" ? (c.selected[0]?.startsWith("feat:") ? 1 : 2) : Math.min(c.count, c.options.filter((o) => !o.disabled).length || c.count))) {
       issues.push(`${c.origin}: ${c.title.toLowerCase()} — choose ${c.kind === "asi" ? "two abilities or a feat" : c.count - c.selected.length + " more"}.`);
     }
   }
@@ -723,6 +748,18 @@ function optionsFor(c: ChoiceSlot, e: Effect | undefined, content: Content, d: L
     (from === "any" ? ABILITIES : from).filter((a) => !exclude.includes(a)).map((a) => ({ id: a, name: ABILITY_NAMES[a] }));
   switch (c.kind) {
     case "custom-origin": return ABILITIES.map((a) => ({ id: a, name: ABILITY_NAMES[a] }));
+    case "origin-swap": {
+      const from = c.swapOf!;
+      const cats = swapTargets(c.category!, from, content);
+      const out: ChoiceOption[] = [{ id: from, name: `Keep ${profName(c.category!, from, content)}` }];
+      for (const [cat, ids] of cats) for (const id of ids) {
+        if (id === from) continue;
+        const have = !mine.has(id) && (d.profs[cat]?.has(id) ?? false);
+        const w = cat === "weapon" ? content.items.get(id)?.weapon?.category : undefined;
+        out.push({ id, name: profName(cat, id, content), disabled: have, hint: have ? "already proficient" : w ? `${w} weapon` : cat === "skill" ? undefined : cat });
+      }
+      return out;
+    }
     case "ability": return e?.type === "ability-bonus-choice" ? abilityOpts(e.from, e.exclude) : [];
     case "asi": {
       const abil = ABILITIES.map((a) => ({ id: a, name: ABILITY_NAMES[a], disabled: d.score[a] >= 20 && !mine.has(a) }));
@@ -807,6 +844,36 @@ function featAllowed(f: Feat, d: Lite): boolean {
     if (p.includes("martial") && !d.profs.weapon!.has("martial")) return false;
   }
   return true;
+}
+
+/** Racial proficiency categories Customizing Your Origin may swap (TCE p. 7-8). */
+const SWAPPABLE = new Set(["skill", "armor", "weapon", "tool", "language"]);
+/** TCE's language list for swaps (p. 7). */
+const SWAP_LANGUAGES = ["abyssal", "celestial", "common", "deep-speech", "draconic", "dwarvish", "elvish", "giant", "gnomish", "goblin", "halfling", "infernal", "orc", "primordial", "sylvan", "undercommon"];
+/**
+ * The Proficiency Swaps table (TCE p. 8): skill -> skill; armor -> simple/martial weapon or tool; simple weapon ->
+ * simple weapon or tool; martial weapon -> simple/martial weapon or tool; tool -> tool or simple weapon.
+ */
+function swapTargets(cat: string, from: string, content: Content): [string, string[]][] {
+  const weapons = (kinds: string[]) => [...content.items.values()].filter((i) => i.weapon && kinds.includes(i.weapon.category)).sort((a, b) => a.name.localeCompare(b.name)).map((i) => i.id);
+  const tools = allOf("tool", content);
+  switch (cat) {
+    case "skill": return [["skill", [...SKILLS]]];
+    case "language": return [["language", SWAP_LANGUAGES]];
+    case "armor": return [["weapon", weapons(["simple", "martial"])], ["tool", tools]];
+    case "weapon": {
+      const w = content.items.get(from)?.weapon?.category ?? (from === "simple" ? "simple" : "martial");
+      return [["weapon", weapons(w === "simple" ? ["simple"] : ["simple", "martial"])], ["tool", tools]];
+    }
+    case "tool": return [["tool", tools], ["weapon", weapons(["simple"])]];
+    default: return [];
+  }
+}
+/** The proficiency category an id picked as a swap belongs to. */
+function swapCategory(id: string, content: Content): "skill" | "weapon" | "tool" | "language" {
+  if ((SKILLS as string[]).includes(id)) return "skill";
+  if (SWAP_LANGUAGES.includes(id)) return "language";
+  return content.items.get(id)?.weapon ? "weapon" : "tool";
 }
 
 const GROUPS: Record<string, string[]> = { tool: ["artisans-tools", "gaming-set", "musical-instrument"] };

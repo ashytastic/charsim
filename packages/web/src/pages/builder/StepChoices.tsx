@@ -4,7 +4,7 @@ import type { StepProps } from "./types";
 
 /** Every open choice from race, background, class, feats (except racial ability picks, shown on Abilities). */
 export function ChoiceList({ draft, set, content, derived, readOnly, level }: StepProps & { level?: number }) {
-  const slots = derived.choices.filter((c) => !(c.kind === "custom-origin" || (c.kind === "ability" && c.level === 1 && !c.origin.startsWith("Feat"))))
+  const slots = derived.choices.filter((c) => !(c.kind === "custom-origin" || c.kind === "origin-swap" || (c.kind === "ability" && c.level === 1 && !c.origin.startsWith("Feat"))))
     .filter((c) => level === undefined || c.level === level);
   if (!slots.length) return <p className="text-sm text-muted">Nothing to choose here.</p>;
   return (

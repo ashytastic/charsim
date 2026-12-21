@@ -1,13 +1,14 @@
-import { Badge, Card, Disclosure, PickList, Prose, Source } from "../../components/ui";
+import { Badge, Card, Disclosure, PickList, Prose, Select, Source } from "../../components/ui";
 import type { StepProps } from "./types";
 
-export default function StepRace({ draft, set, content, settings, readOnly }: StepProps) {
+export default function StepRace({ draft, set, content, settings, derived, readOnly }: StepProps) {
   const ch = draft.data;
   const races = [...content.races.values()].sort((a, b) => a.name.localeCompare(b.name));
   const race = ch.race.id ? content.races.get(ch.race.id) : undefined;
   const subraces = race ? content.subracesOf(race.id) : [];
   const subrace = ch.race.subrace ? content.subraces.get(ch.race.subrace) : undefined;
   const replaced = new Set(subrace?.replacesTraits ?? []);
+  const swaps = derived.choices.filter((c) => c.kind === "origin-swap");
 
   return (
     <>
@@ -35,8 +36,23 @@ export default function StepRace({ draft, set, content, settings, readOnly }: St
           {settings.customOrigin && (
             <label className="mb-3 flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1 accent-accent-solid" disabled={readOnly} checked={!!ch.race.customOrigin} onChange={(e) => set((d) => ({ ...d, race: { ...d.race, customOrigin: e.target.checked } }))} />
-              <span><strong>Customizing Your Origin</strong> (TCE p. 7): move this race's ability score increases to abilities of your choice. You'll assign them on the Abilities step.</span>
+              <span><strong>Customizing Your Origin</strong> (TCE p. 7): move this race's ability score increases to abilities of your choice (on the Abilities step), and swap its languages and proficiencies below.</span>
             </label>
+          )}
+          {swaps.length > 0 && (
+            <div className="mb-3 space-y-1.5" aria-label="Swap racial proficiencies">
+              <h3 className="font-semibold">Languages and proficiencies</h3>
+              <p className="text-xs text-subtle">Skill for a skill; armor or a weapon for a weapon or a tool; a tool for a tool or a simple weapon; a language for another (TCE p. 8).</p>
+              {swaps.map((c) => (
+                <div key={c.key} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="w-40 shrink-0 text-muted">{c.title}</span>
+                  <Select className="max-w-xs py-1 text-sm" aria-label={`Replace ${c.title}`} disabled={readOnly} value={c.selected[0] ?? c.swapOf}
+                    onChange={(e) => { const v = e.target.value; set((d) => ({ ...d, choices: { ...d.choices, [c.key]: v === c.swapOf ? [] : [v] } })); }}>
+                    {c.options.map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.name}{o.hint ? ` (${o.hint})` : ""}</option>)}
+                  </Select>
+                </div>
+              ))}
+            </div>
           )}
           <h3 className="mb-2 font-semibold">Traits</h3>
           <div className="space-y-1.5">
