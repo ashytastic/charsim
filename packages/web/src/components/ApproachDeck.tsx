@@ -3,7 +3,7 @@
  * roll), then how the party meets the danger, then what came of the roll. The state lives in the story progress, so
  * every player's page shows the same cards; any player may play them.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { OUTCOME_LABEL, SKILLS, signed, titleCase, type Approach, type ApproachOutcome, type ApproachPc, type ApproachRoll, type ApproachState } from "@cs/engine";
 import type { Skill } from "@cs/schema";
 import { Button } from "./ui";
@@ -12,6 +12,21 @@ import { AiTag } from "./Horde";
 export const odds = (c?: number) => (c === undefined ? undefined : c >= 0.7 ? { text: "Good odds", tone: "text-emerald-700 dark:text-emerald-300 bg-emerald-500/10" } : c >= 0.4 ? { text: "Even odds", tone: "text-amber-700 dark:text-amber-300 bg-amber-500/10" } : { text: "Long shot", tone: "text-rose-700 dark:text-rose-300 bg-rose-500/10" });
 
 /** One card: dealt in with a delay by its place in the hand. */
+/** The cards dealt over the page, or (inline) inside the story column / tab of the live sheet. */
+export function DeckFrame({ inline, label, children }: { inline?: boolean; label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (inline) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [inline]);
+  return inline ? (
+    <div ref={ref} className="veil-in deck-inline rounded-xl bg-neutral-900/95 p-3 shadow-xl ring-1 ring-black/40" role="dialog" aria-label={label}>
+      <div className="space-y-3">{children}</div>
+    </div>
+  ) : (
+    <div className="veil-in fixed inset-0 z-[70] flex items-end justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-[2px] sm:items-center" role="dialog" aria-modal="true" aria-label={label}>
+      <div className="w-full max-w-4xl space-y-4">{children}</div>
+    </div>
+  );
+}
+
 export function DeckCard({ i, label, onClick, disabled, highlight, children }: { i: number; label: string; onClick?: () => void; disabled?: boolean; highlight?: boolean; children: ReactNode }) {
   const body = <div className="flex h-full flex-col gap-2 text-left">{children}</div>;
   const cls = `deal-in group relative flex min-h-44 w-full flex-col rounded-xl border bg-surface p-4 shadow-lg transition duration-200 ${highlight ? "border-accent-line" : "border-line"}`;
@@ -29,8 +44,10 @@ function Rolls({ rolls, dc }: { rolls: ApproachRoll[]; dc?: number }) {
   );
 }
 
-export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, choose, again, close, propose, custom, setSkill, writer }: {
+export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, choose, again, close, propose, custom, setSkill, writer, inline }: {
   title: string; st: ApproachState; options: Approach[]; pcs: ApproachPc[]; busy: boolean;
+  /** Inside the live sheet's story column. */
+  inline?: boolean;
   noticeRoll: () => void; pick: (a: Approach) => void;
   /** "Something else…": the party's own idea. */
   propose: (idea: string) => void;
@@ -49,8 +66,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
   const roller = (a: Approach) => (a.skill ? (a.group ? "Everyone rolls" : pcs.reduce((x, y) => (y.skills[a.skill!] > x.skills[a.skill!] ? y : x), pcs[0]!).name) : undefined);
   const bonus = (a: Approach) => (a.skill && !a.group ? Math.max(...pcs.map((p) => p.skills[a.skill!])) : undefined);
   return (
-    <div className="veil-in fixed inset-0 z-[70] flex items-end justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-[2px] sm:items-center" role="dialog" aria-modal="true" aria-label="Approach">
-      <div className="w-full max-w-4xl space-y-4">
+    <DeckFrame inline={inline} label="Approach">
         <div className="deal-in flex items-start gap-3 text-white">
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold uppercase tracking-wider text-white/70">{title}</p>
@@ -86,7 +102,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
         {st.stage === "choose" && (
           <>
             {st.notice && <div className="deal-in w-fit min-w-56 rounded-lg bg-black/30 px-3 py-1.5 text-white/90 [&_*]:!text-white/90"><Rolls rolls={st.notice.rolls} dc={st.notice.dc} /></div>}
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Approaches">
+            <ul className={inline ? "grid gap-2" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-4"} aria-label="Approaches">
               {options.map((a, i) => {
                 const o = odds(a.chance);
                 return (
@@ -171,7 +187,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
             </>
           );
           if (r.outcomes.length > 1) return (
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className={inline ? "grid gap-2" : "grid gap-3 sm:grid-cols-3"}>
               <DeckCard i={0} label="Result">{head}</DeckCard>
               <DeckCard i={1} label="Slip past" onClick={() => choose("slip-past")} disabled={busy}>
                 <span className="text-xs font-semibold uppercase tracking-wider text-accent">Avoid the fight</span>
@@ -196,7 +212,6 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
             </div>
           );
         })()}
-      </div>
-    </div>
+    </DeckFrame>
   );
 }

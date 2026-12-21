@@ -3,6 +3,7 @@
  * CharacterData.play and saves like the builder does. Notes are in character_notes (owner only). Buffs other
  * characters put on this one are rows in character_effects, delivered live.
  */
+import { StoryPlay } from "./Play";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -147,6 +148,7 @@ export default function PlaySheet() {
   return (
     <Sheet name={draft.name} id={id} campaignId={row.data.campaign_id} data={draft.data} update={update} content={content}
       isOwner={row.data.owner_id === session?.user.id} readOnly={readOnly} xpRule={normalizeSettings(row.data.campaign?.settings).advancement === "xp"}
+      story={normalizeSettings(row.data.campaign?.settings).assisted && !!normalizeSettings(row.data.campaign?.settings).adventure && !readOnly}
       saveState={<SaveIndicator state={state} error={saveError} />} />
   );
 }
@@ -166,9 +168,11 @@ function useMedia(query: string) {
   return on;
 }
 
-function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly, xpRule, saveState }: {
+function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly, xpRule, saveState, story }: {
   name: string; id: string; campaignId: string; data: CharacterData; update: (fn: (d: Draft) => Draft) => void; content: Content;
   isOwner: boolean; readOnly: boolean; xpRule: boolean; saveState: ReactNode;
+  /** Assisted mode: the story plays beside the sheet (a column on wider screens, a tab on phones). */
+  story?: boolean;
 }) {
   const qc = useQueryClient();
   // buffs other characters put on this one: character_effects rows, refreshed live
@@ -655,7 +659,11 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
     return ["skills", "backpack"];
   });
   useEffect(() => { localStorage.setItem("sheet:panels", JSON.stringify(slots)); }, [slots]);
-  const [phonePanel, setPhonePanel] = useState<PanelId | "more" | null>(null);
+  const [phonePanel, setPhonePanel] = useState<PanelId | "more" | "story" | null>(null);
+  // the story column: open unless the player closed it (this device)
+  const [storyOpen, setStoryOpenState] = useState(() => { try { return localStorage.getItem("sheet:story") !== "0"; } catch { return true; } });
+  const setStoryOpen = (v: boolean) => { setStoryOpenState(v); try { localStorage.setItem("sheet:story", v ? "1" : "0"); } catch { /* private mode */ } };
+  const storyCol = !!story && tablet && storyOpen;
 
   const panelBody = (k: PanelId) => <PanelBody k={panels.some(([x]) => x === k) ? k : "skills"} campaignId={campaignId} d={shown} base={shownBase} data={data} content={content} edit={edit} p={p} setP={setP} dice={dice} setPlay={setPlay} cast={startCast} rollAgain={rollAgain} applyCustom={applyCustom} receive={receive} />;
   const picker = (value: string, onChange: (v: string) => void, allowNone: boolean) => (
@@ -670,9 +678,15 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
         <Link to={`/character/${id}`} className="text-subtle hover:underline">Character details, editing and level-up</Link>
         {readOnly ? <Badge tone="amber">Archived: read only</Badge> : <span className="ml-auto">{saveState}</span>}
+        {story && tablet && <Button variant={storyOpen ? "ghost" : "secondary"} className="px-2 py-1 text-xs" aria-expanded={storyOpen} onClick={() => setStoryOpen(!storyOpen)}>{storyOpen ? "Hide the story ‹" : "Show the story ›"}</Button>}
       </div>
 
-      <div className={`grid items-start gap-4 ${desktop && slots[1] ? "grid-cols-[minmax(0,1fr)_24rem_24rem]" : tablet ? "grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]" : ""}`}>
+      <div className={`grid items-start gap-4 ${storyCol ? (desktop ? "grid-cols-[30rem_minmax(0,1fr)_24rem]" : "grid-cols-[minmax(0,1fr)_26rem]") : desktop && slots[1] ? "grid-cols-[minmax(0,1fr)_24rem_24rem]" : tablet ? "grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]" : ""}`}>
+        {storyCol && (
+          <aside aria-label="Story" className={`sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-lg border border-line bg-surface p-3 ${desktop ? "" : "order-last"}`}>
+            <StoryPlay campaignId={campaignId} embedded />
+          </aside>
+        )}
         <div className="min-w-0 space-y-4">
           <Header name={name} d={shown} base={shownBase} data={data} p={p} setP={setP} dice={dice} setPlay={setPlay} openBuffs={() => openPanel("buffs")} xpRule={xpRule} edit={edit} fv={fv} />
           <Rolling physical={physical} setPhysical={setDice} mode={mode} setMode={setMode} />
@@ -682,7 +696,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
           <Actions d={d} base={base} data={data} p={p} setP={setP} setPlay={setPlay} dice={dice} content={content} edit={edit} aim={readOnly ? undefined : attackAt} />
         </div>
 
-        {tablet && (
+        {tablet && !(storyCol && !desktop) && (
           <aside className="sticky top-4 max-h-[calc(100dvh-2rem)] space-y-2 overflow-y-auto">
             {picker(slots[0], (v) => setSlots([v as PanelId, slots[1]]), false)}
             {panelBody(slots[0])}
@@ -690,7 +704,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
             {desktop && !slots[1] && <Button variant="secondary" className="w-full" onClick={() => setSlots([slots[0], slots[0] === "backpack" ? "skills" : "backpack"])}>Pin a second panel</Button>}
           </aside>
         )}
-        {desktop && slots[1] && (
+        {desktop && slots[1] && !storyCol && (
           <aside className="sticky top-4 max-h-[calc(100dvh-2rem)] space-y-2 overflow-y-auto">
             {picker(slots[1], (v) => setSlots([slots[0], v as PanelId | ""]), true)}
             {panelBody(slots[1])}
@@ -701,7 +715,7 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
       {/* phone: full-height sheet + bottom nav */}
       {!tablet && phonePanel && (
         <div className="fixed inset-0 z-40 overflow-y-auto bg-canvas px-4 pt-4 pb-24" role="dialog" aria-label="Panel">
-          {phonePanel === "more" ? (
+          {phonePanel === "story" ? <StoryPlay campaignId={campaignId} embedded /> : phonePanel === "more" ? (
             <ul className="space-y-2">
               {panels.filter(([k]) => !["skills", "spells", "backpack"].includes(k)).map(([k, label]) => (
                 <li key={k}><Button variant="secondary" className="w-full py-3 text-left" onClick={() => setPhonePanel(k)}>{label}</Button></li>
@@ -711,10 +725,10 @@ function Sheet({ name, id, campaignId, data, update, content, isOwner, readOnly,
         </div>
       )}
       {!tablet && (
-        <nav className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-line bg-surface text-xs">
-          {([[null, "Sheet"], ["skills", "Skills"], [panels.some(([k]) => k === "spells") ? "spells" : "features", panels.some(([k]) => k === "spells") ? "Spells" : "Features"], ["backpack", "Bag"], ["more", "More"]] as [PanelId | "more" | null, string][]).map(([k, label]) => (
+        <nav className={`fixed inset-x-0 bottom-0 z-50 grid ${story ? "grid-cols-6" : "grid-cols-5"} border-t border-line bg-surface text-xs`}>
+          {([[null, "Sheet"], ...(story ? [["story", "Story"]] : []), ["skills", "Skills"], [panels.some(([k]) => k === "spells") ? "spells" : "features", panels.some(([k]) => k === "spells") ? "Spells" : "Features"], ["backpack", "Bag"], ["more", "More"]] as [PanelId | "more" | "story" | null, string][]).map(([k, label]) => (
             <button key={label} type="button" onClick={() => setPhonePanel(k)}
-              className={`py-3 font-medium ${phonePanel === k || (k === "more" && phonePanel && !["skills", "spells", "backpack", "features"].includes(phonePanel)) ? "text-accent" : "text-muted"}`}>{label}</button>
+              className={`py-3 font-medium ${phonePanel === k || (k === "more" && phonePanel && !["skills", "spells", "backpack", "features", "story"].includes(phonePanel)) ? "text-accent" : "text-muted"}`}>{label}</button>
           ))}
         </nav>
       )}

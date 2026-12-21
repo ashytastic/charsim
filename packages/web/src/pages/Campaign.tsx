@@ -44,6 +44,11 @@ export default function Campaign() {
     },
     onSuccess: (row) => { qc.invalidateQueries({ queryKey: ["characters", id] }); navigate(`/character/${row.id}/build`); },
   });
+  // a player's own character, drafts too (archived ones stay: the fate system keeps them)
+  const remove = useMutation({
+    mutationFn: async (cid: string) => { const { error } = await supabase.from("characters").delete().eq("id", cid); if (error) throw new Error(error.message); },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["characters", id] }),
+  });
 
   if (mine.isLoading) return <Spinner />;
   if (!membership) return <Card><p className="text-sm">You're not a member of this campaign. <Link className="text-accent underline" to="/">Back to your campaigns</Link></p></Card>;
@@ -80,18 +85,22 @@ export default function Campaign() {
             {myChars.map((c) => {
               const s = summary(c.data);
               return (
-                <li key={c.id}>
-                  <Link to={s.complete ? `/character/${c.id}` : `/character/${c.id}/build`} className="flex items-center gap-2 py-2 hover:text-accent">
+                <li key={c.id} className="flex items-center gap-2">
+                  <Link to={s.complete ? `/character/${c.id}` : `/character/${c.id}/build`} className="flex min-w-0 flex-1 items-center gap-2 py-2 hover:text-accent">
                     <span className="font-medium">{c.name}</span>
                     <span className="text-sm text-muted">{s.text}</span>
                     {!s.complete && <Badge tone="amber">Draft</Badge>}
                   </Link>
+                  {!c.archived_at && (
+                    <Button variant="ghost" className="px-2 py-0.5 text-xs text-subtle hover:text-red-700 dark:hover:text-red-400" aria-label={`Delete ${c.name}`} disabled={remove.isPending}
+                      onClick={() => { if (confirm(`Delete ${c.name}${s.complete ? "" : " (draft)"}? This can't be undone.`)) remove.mutate(c.id); }}>Delete</Button>
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
-        <ErrorText error={create.error ?? characters.error} />
+        <ErrorText error={create.error ?? remove.error ?? characters.error} />
       </Card>
 
       <Card title="Party">

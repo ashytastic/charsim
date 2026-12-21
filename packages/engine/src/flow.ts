@@ -166,7 +166,11 @@ export type Proposal = {
     | { do: "level"; level: number }
     | { do: "beat"; beat: "long-rest" | "holy-place" | "quest-done" };
 };
-export type FlowContext = { partyLevel: number; advancement?: "xp" | "milestone"; revivals?: number };
+export type FlowContext = {
+  partyLevel: number; advancement?: "xp" | "milestone"; revivals?: number;
+  /** "location/scene" with a fight in it (assisted mode keeps their names from the party until they get there). */
+  danger?: Set<string>;
+};
 
 const BASE: Record<ProposalKind, number> = { resolve: 3, scene: 2, quest: 2.2, travel: 1.5, chapter: 3.5, level: 3.2, beat: 2.8 };
 

@@ -5,22 +5,21 @@
  */
 import { signed, titleCase, type ApproachPc, type FlowProgress, type StoryOption } from "@cs/engine";
 import { Button } from "./ui";
-import { DeckCard, odds } from "./ApproachDeck";
+import { DeckCard, DeckFrame, odds } from "./ApproachDeck";
 
 const KIND_LABEL: Record<StoryOption["kind"], string> = {
   go: "Move on", "quest-take": "Accept", "quest-ask": "Ask", "quest-decline": "Decline", look: "Explore", chapter: "Story", level: "Story",
 };
 const chance = (bonus: number, dc: number) => Math.max(0.05, Math.min(0.95, (21 - (dc - bonus)) / 20));
 
-export function StoryDeck({ title, prompt, options, pcs, told, busy, take, close }: {
-  title: string; prompt: string; options: StoryOption[]; pcs: ApproachPc[];
+export function StoryDeck({ title, prompt, options, pcs, told, busy, take, close, inline }: {
+  title: string; prompt: string; options: StoryOption[]; pcs: ApproachPc[]; inline?: boolean;
   told?: FlowProgress["told"]; busy: boolean;
   take: (o: StoryOption) => void; close: () => void;
 }) {
   const best = (o: StoryOption) => (o.check && pcs.length ? pcs.reduce((a, b) => (b.skills[o.check!.skill] > a.skills[o.check!.skill] ? b : a)) : undefined);
   return (
-    <div className="veil-in fixed inset-0 z-[70] flex items-end justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-[2px] sm:items-center" role="dialog" aria-modal="true" aria-label="What do you do">
-      <div className="w-full max-w-4xl space-y-4">
+    <DeckFrame inline={inline} label="What do you do">
         <div className="deal-in flex items-start gap-3 text-white">
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold uppercase tracking-wider text-white/70">{title}</p>
@@ -35,7 +34,7 @@ export function StoryDeck({ title, prompt, options, pcs, told, busy, take, close
             {told.roll && <p className="mt-0.5 text-xs tabular-nums text-white/60">{told.roll.name}: d20 {told.roll.d20} → <b className="text-white/90">{told.roll.total}</b>{told.roll.dc !== undefined ? ` / ${told.roll.dc}` : ""}</p>}
           </div>
         )}
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Story choices">
+        <ul className={inline ? "grid gap-2" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-4"} aria-label="Story choices">
           {options.map((o, i) => {
             const who = best(o), od = o.check && who ? odds(chance(who.skills[o.check.skill], o.check.dc)) : undefined;
             return (
@@ -55,7 +54,6 @@ export function StoryDeck({ title, prompt, options, pcs, told, busy, take, close
             );
           })}
         </ul>
-      </div>
-    </div>
+    </DeckFrame>
   );
 }

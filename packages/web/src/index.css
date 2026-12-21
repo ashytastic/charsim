@@ -85,3 +85,8 @@ h1, h2, h3 {
 @media (prefers-reduced-motion: reduce) {
   .deal-in, .veil-in { animation: none; }
 }
+
+/* Cards dealt inside the live sheet's story column: smaller, the same look. */
+.deck-inline .min-h-44 { min-height: 0; }
+.deck-inline .text-2xl { font-size: 1.25rem; line-height: 1.6rem; }
+.deck-inline .text-xl { font-size: 1.05rem; line-height: 1.45rem; }

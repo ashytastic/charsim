@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AdventureFlow, FlowScene, Skill } from "@cs/schema";
 import { startProgress, type FlowProgress } from "./flow.ts";
-import { storyBeat, takeStoryOption } from "./story.ts";
+import { storyBeat, takeStoryOption, wayTitle } from "./story.ts";
+import { proposals } from "./flow.ts";
 import { SKILLS } from "./derive.ts";
 
 // an invented tale (no book data)
@@ -50,8 +51,14 @@ describe("the story director", () => {
   it("new places before old ones, one way back at most", () => {
     let p: FlowProgress = { ...startProgress(flow), quests: { q: "accepted" }, location: "cave", scene: "2", visited: { road: ["road"], cave: ["1", "2"] } };
     const b = storyBeat(flow, p, ctx);
-    expect(b.kind === "choose" && b.options.map((o) => o.title)).toEqual(["Go to Lair", "Go to Mouth"]);
+    expect(b.kind === "choose" && b.options.map((o) => o.title)).toEqual(["Explore on (area 3)", "Go to Mouth"]); // an unvisited room keeps its name
     p = { ...p, leveled: [] };
     expect(storyBeat(flow, { ...p, flags: ["boss-down"] }, { partyLevel: 1, advancement: "milestone" })).toMatchObject({ kind: "auto", option: { kind: "level" } });
+  });
+  it("keeps unknown places' names from the party", () => {
+    const p = startProgress(flow);
+    const travel = proposals(flow, p, ctx).find((x) => x.id === "travel:cave")!;
+    expect(wayTitle(flow, p, travel)).toBe("Take the road on");
+    expect(wayTitle(flow, { ...p, quests: { q: "accepted" } }, travel)).toBe("Travel to Cave"); // the quest names it
   });
 });

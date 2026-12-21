@@ -6,7 +6,7 @@
  * story: where the party goes, which quests they carry, what they found out.
  */
 import type { AdventureFlow, Skill } from "@cs/schema";
-import { goTo, locationOf, proposals, resolveScene, sceneOf, setQuest, startChapter, type FlowContext, type FlowProgress, type Proposal } from "./flow.ts";
+import { goTo, isAreaKey, locationOf, proposals, resolveScene, sceneOf, setQuest, startChapter, type FlowContext, type FlowProgress, type Proposal } from "./flow.ts";
 import { rollDice, type Rng } from "./encounters.ts";
 
 export type StoryOption = {
@@ -28,7 +28,30 @@ export type StoryBeat =
 
 const here = (p: FlowProgress) => `${p.location ?? ""}/${p.scene ?? ""}`;
 const giverOf = (g: string) => g.replace(/\s*\([^)]*\)/g, "").trim();
-const placeName = (x: Proposal) => x.title.replace(/^Area (\S+): /, "").replace(/^Travel to /, "");
+
+/**
+ * A way on as the party sees it (no spoilers): a place they've been, a town, a quest's destination or a harmless
+ * spot in town keeps its name; somewhere unknown is only the road's label or "somewhere new".
+ */
+export function wayTitle(flow: AdventureFlow, p: FlowProgress, x: Proposal, ctx: Pick<FlowContext, "danger"> = {}): string {
+  const a = x.act;
+  if (a.do === "travel") {
+    const to = locationOf(flow, a.location);
+    const loc = locationOf(flow, p.location), sc = sceneOf(loc, p.scene);
+    const exit = [...(sc?.exits ?? []), ...(loc?.exits ?? [])].find((e) => e.location === a.location);
+    const known = !!p.visited[a.location]?.length || !!to?.rest || flow.quests.some((q) => (p.quests[q.id] === "accepted" || p.quests[q.id] === "done") && q.to.includes(a.location));
+    if (exit?.label) return known && to && !exit.label.includes(to.name) ? `${exit.label}: ${to.name}` : exit.label;
+    return known && to ? `Travel to ${to.name}` : "Take the road on";
+  }
+  if (a.do === "scene") {
+    const loc = locationOf(flow, a.location), s = sceneOf(loc, a.scene);
+    if (!s) return x.title;
+    const known = (p.visited[a.location] ?? []).includes(a.scene) || (!isAreaKey(a.scene) && !ctx.danger?.has(`${a.location}/${a.scene}`));
+    if (known) return `Go to ${s.name}`;
+    return isAreaKey(a.scene) ? `Explore on (area ${a.scene})` : `Somewhere new in ${loc?.name ?? "here"}`;
+  }
+  return x.title;
+}
 
 /**
  * What comes after the current segment. `danger`: an unsettled fight here (the web side deals the approach cards
@@ -61,9 +84,17 @@ export function storyBeat(flow: AdventureFlow, p: FlowProgress, ctx: FlowContext
   // new places first; one way back at most (no wandering in circles)
   const been = (x: Proposal) => (x.act.do === "scene" ? (p.visited[x.act.location] ?? []).includes(x.act.scene) : x.act.do === "travel" ? !!p.visited[x.act.location]?.length : false);
   const all = list.filter((x) => x.kind === "scene" || x.kind === "travel");
-  const fresh = all.filter((x) => !been(x)), back = all.filter(been);
+  // the location first: its own unexplored places before the roads out (other than this scene's own exits)
+  const own = new Set((sc?.exits ?? []).map((e) => e.location));
+  const freshHere = all.some((x) => x.kind === "scene" && !been(x));
+  const fresh = all.filter((x) => !been(x) && !(freshHere && x.kind === "travel" && x.act.do === "travel" && !own.has(x.act.location))), back = all.filter(been);
   const ways = [...fresh.slice(0, 3), ...back.slice(0, fresh.length >= 3 ? 0 : fresh.length ? 1 : 3)];
-  const options: StoryOption[] = ways.map((x) => ({ id: x.id, kind: "go", title: x.kind === "travel" ? x.title : `Go to ${placeName(x)}`, blurb: x.why, proposal: x }));
+  const options: StoryOption[] = ways.map((x) => ({ id: x.id, kind: "go", title: wayTitle(flow, p, x, ctx), blurb: x.why, proposal: x }));
+  // the same title twice ("somewhere new"): number them
+  const count = new Map<string, number>();
+  for (const o of options) count.set(o.title, (count.get(o.title) ?? 0) + 1);
+  const nth = new Map<string, number>();
+  for (const o of options) if ((count.get(o.title) ?? 0) > 1) { const n = (nth.get(o.title) ?? 0) + 1; nth.set(o.title, n); o.title = `${o.title} (${n})`; }
   // a closer look, once per scene that has something to find
   if (sc?.note && !(p.looked ?? []).includes(here(p))) options.push({ id: `look:${here(p)}`, kind: "look", title: "Look around", blurb: "Search the place and ask about. Something here may matter.", check: { skill: "investigation", dc: 12 } });
   if (!options.length) return { kind: "none" };

@@ -2,7 +2,7 @@
  * Assisted mode's story screen (campaign setting "Assisted mode", the AI DM): the cockpit seen from the players' side. The scene's
  * read-aloud text with narration, the fights in it, and "What do you do?": the flow's proposals as choices. Taking one
  * moves the story on like the DM taking it in the cockpit; a fight opens the combat tracker, where monsters act by
- * themselves. The book's DM notes stay folded away (they can spoil).
+ * themselves. The book's DM notes aren't shown (a "Look around" roll can turn them up).
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -10,14 +10,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   approachOptions, areaGroups, derive, fightStart, foeProfile, goTo, isAreaKey, learnApproach, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, outcomeText,
   proposals, rollApproach, rollNotice, sceneForArea, sceneOf, settleWithoutFight, SKILLS, warningText, ambushText,
-  storyBeat, takeStoryOption, type StoryBeat, type StoryOption,
+  storyBeat, takeStoryOption, wayTitle, type StoryBeat, type StoryOption,
   customApproach, guessApproach, ideaOutcomeText, parseWriterApproach, rememberIdea, writerApproachPrompt,
   type Approach, type ApproachId, type ApproachOutcome, type ApproachPc, type ApproachWeights, type FlowProgress, type Proposal,
 } from "@cs/engine";
 import { cryptoRng } from "../lib/dice";
 import { ApproachDeck } from "../components/ApproachDeck";
 import { StoryDeck } from "../components/StoryDeck";
-import { StorySegment, setStoryAutoRead, storyAutoRead } from "../components/Narration";
+import { StorySegment, VoiceBar, setStoryAutoRead, storyAutoRead } from "../components/Narration";
 import { hordeTry, instructPrompt, sentences } from "../lib/horde";
 import type { AdventureFlow, Skill } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
@@ -43,6 +43,11 @@ export function choiceText(x: Proposal): string {
 
 export default function Play() {
   const { id = "" } = useParams();
+  return <StoryPlay campaignId={id} />;
+}
+
+/** The story (assisted mode): its own page, or a column / tab of the live sheet (`embedded`). */
+export function StoryPlay({ campaignId: id, embedded }: { campaignId: string; embedded?: boolean }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const profile = useProfile();
@@ -94,7 +99,7 @@ export default function Play() {
   const canRun = !!profile.data?.is_admin || mine.data?.find((m) => m.campaign.id === id)?.role === "dm" || (!!mine.data?.some((m) => m.campaign.id === id) && settings.assisted);
   const header = (
     <div className="flex flex-wrap items-center gap-2">
-      <h1 className="text-2xl font-semibold">Play</h1>
+      {embedded ? <h2 className="text-lg font-semibold">Story</h2> : <h1 className="text-2xl font-semibold">Play</h1>}
       <Link to={`/campaign/${id}`} className="text-sm text-accent hover:underline">{campaign.data.name}</Link>
       <label className="ml-auto flex items-center gap-1.5 text-xs text-muted">
         <input type="checkbox" checked={autoRead} onChange={(e) => { setAutoRead(e.target.checked); setStoryAutoRead(e.target.checked); }} />
@@ -115,7 +120,15 @@ export default function Play() {
   const adventure = adventures.data?.find((a) => a.id === flow.id);
   const advLoc = adventure?.locations.find((l) => l.id === loc?.id);
   const areas = advLoc && loc ? advLoc.areas.filter((a) => sceneForArea(loc, a)?.key === sc?.key && a.groups.length > 0) : [];
+  // places with a fight in them: their names stay hidden until the party gets there (no spoilers)
+  const danger = new Set(advLoc && loc ? advLoc.areas.filter((a) => a.groups.length > 0).map((a) => `${loc.id}/${sceneForArea(loc, a)?.key ?? ""}`) : []);
   const list = proposals(flow, p, { partyLevel, advancement: settings.advancement, revivals: fate.data?.queue.length ?? 0 });
+  const shownTitle = (x: Proposal) => (x.kind === "scene" || x.kind === "travel" ? wayTitle(flow, p, x, { danger }) : choiceText(x));
+  const placeLabel = (s: { key: string; name: string }) => {
+    const been = loc ? (p.visited[loc.id] ?? []).includes(s.key) : false;
+    if (been || (!isAreaKey(s.key) && !danger.has(`${loc?.id}/${s.key}`))) return `${isAreaKey(s.key) ? `${s.key}. ` : ""}${s.name}`;
+    return isAreaKey(s.key) ? `Area ${s.key}` : "Somewhere new";
+  };
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true); setError(null);
@@ -185,7 +198,8 @@ export default function Play() {
   });
   const settle = (a: AdventureArea, how: "slipped past" | "scared off") => run(async () => {
     await createAreaFight(qc, id, { adventure: adventure!, flow, location: loc!.id, scene: sc?.key, area: a, party: party.map((c) => c.id), settled: how });
-    await prog.save((cur) => ({ ...settleWithoutFight(flow, cur, { location: loc!.id, scene: sc?.key ?? "" }, a.name, how).progress, approach: undefined }));
+    // dealt with: the story won't deal its cards again (before the fights list catches up, too)
+    await prog.save((cur) => { const r = settleWithoutFight(flow, cur, { location: loc!.id, scene: sc?.key ?? "" }, a.name, how).progress; return { ...r, approach: undefined, dismissed: r.dismissed.includes(`danger:${areaKey(a)}`) ? r.dismissed : [...r.dismissed, `danger:${areaKey(a)}`] }; });
     setNote(how === "slipped past" ? `You slipped past: ${a.name}.` : `They ran: ${a.name} is clear.`);
   });
   const chooseOutcome = (o: ApproachOutcome) => {
@@ -230,9 +244,9 @@ export default function Play() {
   // ---- the story director: read the segment, then danger (the approach cards), then move on or deal story cards
   const sceneKey = `${p.location ?? ""}/${p.scene ?? ""}`;
   const segDone = !texts.length || doneKey === sceneKey;
-  const beat = storyBeat(flow, p, { partyLevel, advancement: settings.advancement, revivals: fate.data?.queue.length ?? 0 });
+  const beat = storyBeat(flow, p, { partyLevel, advancement: settings.advancement, revivals: fate.data?.queue.length ?? 0, danger });
   const running = areas.some((a) => fightsFor(a).some((e) => !outcomeOf(e.data)));
-  const danger = areas.find((a) => fightsFor(a).length === 0 && !p.dismissed.includes(`danger:${areaKey(a)}`));
+  const pending = areas.find((a) => fightsFor(a).length === 0 && !p.dismissed.includes(`danger:${areaKey(a)}`));
   const takeStory = (o: StoryOption) => run(async () => {
     setNote(null);
     await prog.save((cur) => {
@@ -246,10 +260,14 @@ export default function Play() {
     });
   });
   const told = p.told?.key === sceneKey ? p.told : undefined;
+  // the full list holds back the same roads out the story does (the location's own places first)
+  const offered = new Set(beat.kind === "choose" ? beat.options.map((o) => o.id) : beat.kind === "auto" ? [beat.option.id] : []);
+  const allChoices = list.filter((x) => x.kind !== "travel" || offered.has(x.id));
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className={embedded ? "space-y-3" : "mx-auto max-w-3xl space-y-4"}>
       {header}
+      <VoiceBar adventure={flow.id} suggestions={[...new Set(flow.quests.map((q) => q.giver.replace(/\s*\(.*\)\s*/, "").trim()))]} />
       {error && <ErrorText error={error} />}
       {note && <p className="rounded-md border border-sky-500/40 bg-sky-500/5 p-2 text-sm" role="status">{note}</p>}
       {landed && <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 text-sm">{landed}</p>}
@@ -262,26 +280,21 @@ export default function Play() {
             {texts.length ? <StorySegment key={sceneKey} adventure={flow.id} texts={texts} autoplay={autoRead} done={segDone} onDone={() => setDoneKey(sceneKey)} /> : <p className="text-sm text-muted">Nothing is read out here.</p>}
             {told && <p className="rounded-md border border-accent-line bg-accent-soft p-2 text-sm" role="status" aria-label="Story news"><b>{told.title}:</b> {told.text}</p>}
             {segDone && !ap && !running && beat.kind === "choose" && laterKey === sceneKey && <Button className="px-3 py-1 text-sm" onClick={() => setLaterKey(null)}>What's next?</Button>}
-            {sc?.note && (
-              <details className="text-sm">
-                <summary className="cursor-pointer text-xs text-subtle">The book's notes for the DM (may spoil)</summary>
-                <p className="mt-1 text-muted">{sc.note}</p>
-              </details>
-            )}
+            {/* the book's DM note isn't shown: "Look around" turns it up as a clue when a roll earns it */}
           </div>
         )}
       </Card>
 
-      <Director sceneKey={sceneKey} ready={segDone && !ap && !running && !busy} danger={danger ? areaKey(danger) : undefined} beat={beat}
-        onDanger={() => danger && void meet(danger)} onAuto={(o) => void takeStory(o)}>
-        {segDone && !ap && !running && !danger && beat.kind === "choose" && laterKey !== sceneKey && (
-          <StoryDeck title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${sc.name}` : ""}` : ch.name} prompt={beat.prompt} options={beat.options} pcs={pcs} told={told} busy={busy}
+      <Director sceneKey={sceneKey} ready={segDone && !ap && !running && !busy} danger={pending ? areaKey(pending) : undefined} beat={beat}
+        onDanger={() => pending && void meet(pending)} onAuto={(o) => void takeStory(o)}>
+        {segDone && !ap && !running && !pending && beat.kind === "choose" && laterKey !== sceneKey && (
+          <StoryDeck inline={embedded} title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${sc.name}` : ""}` : ch.name} prompt={beat.prompt} options={beat.options} pcs={pcs} told={told} busy={busy}
             take={(o) => void takeStory(o)} close={() => setLaterKey(sceneKey)} />
         )}
       </Director>
 
       {ap && apArea && apFoe && (
-        <ApproachDeck title={apArea.name} st={ap} options={apOptions} pcs={pcs} busy={busy}
+        <ApproachDeck inline={embedded} title={ap.stage === "notice" ? (sc?.name ?? loc?.name ?? "") : apArea.name} st={ap} options={apOptions} pcs={pcs} busy={busy}
           noticeRoll={() => void noticeRoll()} pick={(a) => void pickApproach(a)} propose={(i) => void propose(i)} custom={apCustom} setSkill={(k) => void setSkill(k)} writer={settings.horde} choose={(o) => void chooseOutcome(o)} again={() => void againChoose()} close={() => void closeDeck()} />
       )}
 
@@ -295,7 +308,8 @@ export default function Play() {
               const n = areaGroups(a.groups).reduce((t, g) => t + g.count, 0);
               return (
                 <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="min-w-0 flex-1"><b>{a.name}</b> <span className="text-xs text-muted">{n} {n === 1 ? "foe" : "foes"}</span></span>
+                  {/* nothing given away before the party notices it */}
+                  <span className="min-w-0 flex-1">{past.length || (ap?.at === areaKey(a) && ap.stage !== "notice") ? <><b>{a.name}</b> <span className="text-xs text-muted">{n} {n === 1 ? "foe" : "foes"}</span></> : <b>Something doesn't feel right</b>}</span>
                   {last && <Badge tone={last.won ? "green" : "stone"}>{last.how === "slipped past" ? "Slipped past" : last.how === "scared off" ? "Scared off" : last.won ? "Won" : "Ended"}</Badge>}
                   {running
                     ? <Button className="px-2 py-0.5 text-xs" aria-label={`Resume the fight: ${a.name}`} onClick={() => void navigate(`/campaign/${id}/combat/${running.id}`)}>Resume the fight</Button>
@@ -308,11 +322,11 @@ export default function Play() {
       )}
 
       <Card title="All choices">
-        {list.length === 0 ? <p className="text-sm text-muted">Nothing stands out: look around below.</p> : (
+        {allChoices.length === 0 ? <p className="text-sm text-muted">Nothing stands out: look around below.</p> : (
           <ol className="space-y-1.5" aria-label="Choices">
-            {list.slice(0, 6).map((x) => (
+            {allChoices.slice(0, 6).map((x) => (
               <li key={x.id}>
-                <Button variant="secondary" className="w-full justify-start text-left" disabled={busy} aria-label={choiceText(x)} onClick={() => void take(x)}>{choiceText(x)}</Button>
+                <Button variant="secondary" className="w-full justify-start text-left" disabled={busy} aria-label={shownTitle(x)} onClick={() => void take(x)}>{shownTitle(x)}</Button>
                 {x.kind === "quest" && <p className="mt-0.5 px-1 text-xs text-muted">{x.why}</p>}
               </li>
             ))}
@@ -330,7 +344,7 @@ export default function Play() {
                 return (
                   <li key={s.key}>
                     <Button variant="ghost" className={`px-2 py-0.5 text-xs ${been ? "opacity-70" : ""}`} disabled={busy} onClick={() => void run(() => prog.save((cur) => goTo(flow, cur, loc.id, s.key)))}>
-                      {isAreaKey(s.key) ? `${s.key}. ` : ""}{s.name}{done ? " ✓" : ""}
+                      {placeLabel(s)}{done ? " ✓" : ""}
                     </Button>
                   </li>
                 );

@@ -220,7 +220,27 @@ function speedNote(x: number) {
 
 const SAMPLE = "The road ahead is dark, but the lantern still burns. Stay close, and keep your blades ready.";
 
-export function NarrationPanel({ adventure, suggestions }: { adventure: string; suggestions: string[] }) {
+/** The voices in one line (assisted mode's Play page); "More voices" opens the full panel (Kokoro, cast, pronunciations). */
+export function VoiceBar({ adventure, suggestions }: { adventure: string; suggestions: string[] }) {
+  const s = useNarrationSettings();
+  const web = useWebVoices();
+  const stored = useStoredModels();
+  const [more, setMore] = useState(false);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs" aria-label="Voices">
+        <label className="flex min-w-0 items-center gap-1.5"><span className="text-muted">Narrator</span>
+          <span className="w-44 min-w-0"><VoiceSelect label="Narrator voice" value={s.narrator} onChange={(v) => setSettings((x) => ({ ...x, narrator: v }))} stored={stored} web={web} empty="Automatic" /></span></label>
+        <label className="flex min-w-0 items-center gap-1.5"><span className="text-muted">Characters</span>
+          <span className="w-44 min-w-0"><VoiceSelect label="Character voice" value={s.character} onChange={(v) => setSettings((x) => ({ ...x, character: v }))} stored={stored} web={web} empty="Same as the narrator" /></span></label>
+        <Button variant="ghost" className="px-1.5 py-0 text-xs" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer voice settings" : "More voices…"}</Button>
+      </div>
+      {more && <NarrationPanel adventure={adventure} suggestions={suggestions} open />}
+    </div>
+  );
+}
+
+export function NarrationPanel({ adventure, suggestions, open }: { adventure: string; suggestions: string[]; open?: boolean }) {
   const s = useNarrationSettings();
   const web = useWebVoices();
   const stored = useStoredModels();
@@ -254,7 +274,7 @@ export function NarrationPanel({ adventure, suggestions }: { adventure: string; 
   const recommended = gpu === false ? "compact" : "full";
 
   return (
-    <Card title="Narration" collapseKey="cockpit:narration" defaultOpen={false}>
+    <Card title="Narration" {...(open ? {} : { collapseKey: "cockpit:narration", defaultOpen: false })}>
       <div className="space-y-3 text-sm">
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5">
           <span className="text-xs text-muted">Narrator</span>
