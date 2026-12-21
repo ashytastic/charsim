@@ -3,7 +3,7 @@
  * device, give quoted speech to a cast of character voices, respell names the DM lists, and light up the sentence read.
  * Settings live on this device (localStorage); the cast and pronunciations are per adventure.
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { speechLines, type SpeechLine } from "@cs/engine";
 import { narrator, parseKokoro, type Utterance, type VoiceRef } from "../lib/narration/narrator";
 import { KOKORO_MODELS, KOKORO_VOICES, kokoroVoiceLabel } from "../lib/narration/kokoro-voices";
@@ -153,6 +153,40 @@ export function NarratedText({ texts, lines, play }: { texts: string[]; lines: S
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Read the story aloud by itself as each scene opens (this device; assisted mode's Play page). */
+export const storyAutoRead = () => { try { return localStorage.getItem("story-autoplay") !== "0"; } catch { return true; } };
+export const setStoryAutoRead = (on: boolean) => { try { localStorage.setItem("story-autoplay", on ? "1" : "0"); } catch { /* private mode */ } };
+
+/**
+ * One segment of the story (assisted mode): the scene's read-aloud text, read out by itself when allowed (the browser
+ * lets sound start only after a click on the page), and done when the reading ends or the party presses Continue.
+ */
+export function StorySegment({ texts, adventure, autoplay, done, onDone }: { texts: string[]; adventure: string; autoplay: boolean; done: boolean; onDone: () => void }) {
+  const { lines, play } = useNarration(texts, adventure);
+  const st = useNarrator();
+  const started = useRef(false), was = useRef(false);
+  useEffect(() => {
+    const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive ?? true;
+    if (!autoplay || done || !texts.length || started.current || !active) return;
+    started.current = true;
+    const t = setTimeout(() => play(), 500);
+    return () => clearTimeout(t);
+  }, [autoplay]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the reading ended (or was stopped): the segment is done
+  useEffect(() => {
+    if (st.playing) was.current = true;
+    else if (was.current) { was.current = false; if (!st.error) onDone(); }
+  }, [st.playing]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!texts.length) return null;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2"><NarrationControls play={play} /><NarrationError /></div>
+      <NarratedText texts={texts} lines={lines} play={play} />
+      {!done && <div className="flex justify-end"><Button className="px-3 py-1 text-sm" aria-label="Continue the story" onClick={() => { narrator.stop(); onDone(); }}>Continue ›</Button></div>}
     </div>
   );
 }

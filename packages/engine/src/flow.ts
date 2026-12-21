@@ -23,6 +23,13 @@ export type FlowProgress = {
   /** Proposal kinds → weight (1 = neutral), learned from the DM's choices. */
   weights: Record<string, number>;
   dismissed: string[];
+  /** Quests the party asked more about, and "location/scene" they looked around (the story director). */
+  asked?: string[];
+  looked?: string[];
+  /** Level-up proposals the story already gave ("level:N"). */
+  leveled?: string[];
+  /** The latest story card's result, for every page: what came of asking or looking. */
+  told?: { key: string; title: string; text: string; roll?: { name: string; d20: number; total: number; ok: boolean; dc?: number; skill?: string } };
   /** The party's own ideas, kept and offered again against the same kind of foe (engine approach.ts). */
   learned?: CustomApproach[];
   /** A danger the party is meeting with an approach (shared by every player's page). */
@@ -66,6 +73,8 @@ export function normalizeProgress(raw: unknown, flow: AdventureFlow): FlowProgre
     log: (r.log ?? []).slice(-200), weights: r.weights ?? {}, dismissed: r.dismissed ?? [],
     ...(r.approach && typeof r.approach.at === "string" ? { approach: r.approach } : {}),
     ...(Array.isArray(r.learned) ? { learned: r.learned } : {}),
+    ...(Array.isArray(r.asked) ? { asked: r.asked } : {}), ...(Array.isArray(r.looked) ? { looked: r.looked } : {}),
+    ...(Array.isArray(r.leveled) ? { leveled: r.leveled } : {}), ...(r.told && typeof r.told.text === "string" ? { told: r.told } : {}),
   };
 }
 

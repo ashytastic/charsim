@@ -21,3 +21,4 @@ export * from "./fate.ts";
 export * from "./flow.ts";
 export * from "./speech.ts";
 export * from "./approach.ts";
+export * from "./story.ts";

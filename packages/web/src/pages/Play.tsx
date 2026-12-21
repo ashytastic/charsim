@@ -4,17 +4,20 @@
  * moves the story on like the DM taking it in the cockpit; a fight opens the combat tracker, where monsters act by
  * themselves. The book's DM notes stay folded away (they can spoil).
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   approachOptions, areaGroups, derive, fightStart, foeProfile, goTo, isAreaKey, learnApproach, locationOf, nearOnMap, normalizeCharacter, normalizeSettings, outcomeText,
   proposals, rollApproach, rollNotice, sceneForArea, sceneOf, settleWithoutFight, SKILLS, warningText, ambushText,
+  storyBeat, takeStoryOption, type StoryBeat, type StoryOption,
   customApproach, guessApproach, ideaOutcomeText, parseWriterApproach, rememberIdea, writerApproachPrompt,
   type Approach, type ApproachId, type ApproachOutcome, type ApproachPc, type ApproachWeights, type FlowProgress, type Proposal,
 } from "@cs/engine";
 import { cryptoRng } from "../lib/dice";
 import { ApproachDeck } from "../components/ApproachDeck";
+import { StoryDeck } from "../components/StoryDeck";
+import { StorySegment, setStoryAutoRead, storyAutoRead } from "../components/Narration";
 import { hordeTry, instructPrompt, sentences } from "../lib/horde";
 import type { AdventureFlow, Skill } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
@@ -26,7 +29,6 @@ import { Badge, Button, Card, ErrorText, Spinner } from "../components/ui";
 import { useFate } from "./Fate";
 import { outcomeOf, storyOf } from "../lib/story";
 import { createAreaFight, takeProposal, type AdventureArea } from "../lib/storyActions";
-import { ReadAloud } from "./Cockpit";
 import { FlowMapCard } from "../components/FlowMap";
 
 /** A proposal as something the party does. */
@@ -70,6 +72,13 @@ export default function Play() {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
+  // the story director: which scene's segment is read (kept for the tab, so coming back from a fight doesn't re-read
+  // it), the story cards put off for now, reading aloud by itself
+  const doneStore = `story-done:${id}`;
+  const [doneKey, setDoneKeyState] = useState<string | null>(() => { try { return sessionStorage.getItem(doneStore); } catch { return null; } });
+  const setDoneKey = (k: string) => { setDoneKeyState(k); try { sessionStorage.setItem(doneStore, k); } catch { /* private mode */ } };
+  const [laterKey, setLaterKey] = useState<string | null>(null);
+  const [autoRead, setAutoRead] = useState(storyAutoRead);
 
   const party = useMemo(() => (characters.data ?? []).filter((c) => !c.archived_at && normalizeCharacter(c.data).complete), [characters.data]);
   // the party as the approach cards see them: skill bonuses and passive Perception
@@ -87,6 +96,10 @@ export default function Play() {
     <div className="flex flex-wrap items-center gap-2">
       <h1 className="text-2xl font-semibold">Play</h1>
       <Link to={`/campaign/${id}`} className="text-sm text-accent hover:underline">{campaign.data.name}</Link>
+      <label className="ml-auto flex items-center gap-1.5 text-xs text-muted">
+        <input type="checkbox" checked={autoRead} onChange={(e) => { setAutoRead(e.target.checked); setStoryAutoRead(e.target.checked); }} />
+        Read the story aloud
+      </label>
     </div>
   );
   if (!canRun) return <div className="space-y-4">{header}<Card><p className="text-sm">The person who runs this campaign plays it from here.</p></Card></div>;
@@ -130,7 +143,7 @@ export default function Play() {
     void navigate(`/campaign/${id}/combat/${res.id}`);
   });
   // the Fight button: deal the cards first (no foes known, or no party: straight to the fight)
-  const meet = (a: AdventureArea) => (!pcs.length || foeOf(a).count === 0 ? fight(a) : run(() => prog.save((cur) => ({ ...cur, approach: { at: areaKey(a), stage: "notice", tried: [] } }))));
+  const meet = (a: AdventureArea) => (!pcs.length || foeOf(a).count === 0 ? fight(a) : run(() => prog.save((cur) => (cur.approach?.at === areaKey(a) ? cur : { ...cur, approach: { at: areaKey(a), stage: "notice", tried: [] } }))));
   const withAp = (fn: (cur: FlowProgress, st: NonNullable<FlowProgress["approach"]>) => FlowProgress) => (cur: FlowProgress) => (cur.approach && cur.approach.at === ap?.at ? fn(cur, cur.approach) : cur);
   const noticeRoll = () => apFoe && run(() => prog.save(withAp((cur, st) => {
     const n = rollNotice(apFoe, pcs, cryptoRng);
@@ -206,12 +219,33 @@ export default function Play() {
     if (k !== "stealth") delete proposal.group;
     return { ...cur, approach: { ...st, custom: { ...st.custom, proposal, dc: customApproach(proposal, apFoe, pcs).dc! } } };
   })));
-  const closeDeck = () => run(() => prog.save((cur) => ({ ...cur, approach: undefined })));
+  // put off: for every page (the story won't deal it again by itself; the Approach button still does)
+  const closeDeck = () => run(() => prog.save((cur) => ({ ...cur, approach: undefined, dismissed: ap && !cur.dismissed.includes(`danger:${ap.at}`) ? [...cur.dismissed, `danger:${ap.at}`] : cur.dismissed })));
   const others = loc ? loc.scenes.filter((s) => s.key !== sc?.key) : [];
   const linked = new Set([...(sc?.links ?? []), ...(loc && sc && sc.links.length < 2 ? nearOnMap(loc, sc.key, 2) : [])]);
   const near = others.filter((s) => linked.has(s.key));
   const quests = flow.quests.filter((q) => p.quests[q.id] === "accepted" || p.quests[q.id] === "done");
   const texts = loc ? [...(loc.intro.length > 0 && (!sc || sc.key === loc.start || loc.scenes.length <= 1) ? loc.intro : []), ...(sc?.readAloud ?? [])] : [];
+
+  // ---- the story director: read the segment, then danger (the approach cards), then move on or deal story cards
+  const sceneKey = `${p.location ?? ""}/${p.scene ?? ""}`;
+  const segDone = !texts.length || doneKey === sceneKey;
+  const beat = storyBeat(flow, p, { partyLevel, advancement: settings.advancement, revivals: fate.data?.queue.length ?? 0 });
+  const running = areas.some((a) => fightsFor(a).some((e) => !outcomeOf(e.data)));
+  const danger = areas.find((a) => fightsFor(a).length === 0 && !p.dismissed.includes(`danger:${areaKey(a)}`));
+  const takeStory = (o: StoryOption) => run(async () => {
+    setNote(null);
+    await prog.save((cur) => {
+      // someone else's page got there first
+      if (`${cur.location ?? ""}/${cur.scene ?? ""}` !== sceneKey || cur.approach) return cur;
+      if (o.kind === "level" && cur.leveled?.includes(o.id)) return cur;
+      if (o.kind === "chapter" && o.proposal?.act.do === "chapter" && cur.chapter === o.proposal.act.chapter) return cur;
+      const r = takeStoryOption(flow, cur, o, pcs, cryptoRng, sc?.note);
+      const told = r.note && o.kind !== "go" ? { key: sceneKey, title: o.kind === "level" ? "Level up" : o.title, text: r.note, ...(r.roll ? { roll: { ...r.roll, ...(o.check ? { dc: o.check.dc, skill: o.check.skill } : {}) } } : {}) } : undefined;
+      return { ...r.progress, told };
+    });
+  });
+  const told = p.told?.key === sceneKey ? p.told : undefined;
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -225,7 +259,9 @@ export default function Play() {
         actions={<span className="text-xs text-subtle">{ch.name}</span>}>
         {!loc ? <p className="text-sm text-muted">{ch.goal}</p> : (
           <div className="space-y-3">
-            {texts.length ? <ReadAloud key={`${loc.id}/${sc?.key ?? ""}`} adventure={flow.id} texts={texts} /> : <p className="text-sm text-muted">Nothing is read out here: look around, or move on.</p>}
+            {texts.length ? <StorySegment key={sceneKey} adventure={flow.id} texts={texts} autoplay={autoRead} done={segDone} onDone={() => setDoneKey(sceneKey)} /> : <p className="text-sm text-muted">Nothing is read out here.</p>}
+            {told && <p className="rounded-md border border-accent-line bg-accent-soft p-2 text-sm" role="status" aria-label="Story news"><b>{told.title}:</b> {told.text}</p>}
+            {segDone && !ap && !running && beat.kind === "choose" && laterKey === sceneKey && <Button className="px-3 py-1 text-sm" onClick={() => setLaterKey(null)}>What's next?</Button>}
             {sc?.note && (
               <details className="text-sm">
                 <summary className="cursor-pointer text-xs text-subtle">The book's notes for the DM (may spoil)</summary>
@@ -235,6 +271,14 @@ export default function Play() {
           </div>
         )}
       </Card>
+
+      <Director sceneKey={sceneKey} ready={segDone && !ap && !running && !busy} danger={danger ? areaKey(danger) : undefined} beat={beat}
+        onDanger={() => danger && void meet(danger)} onAuto={(o) => void takeStory(o)}>
+        {segDone && !ap && !running && !danger && beat.kind === "choose" && laterKey !== sceneKey && (
+          <StoryDeck title={loc ? `${loc.name}${sc && sc.name !== loc.name ? ` · ${sc.name}` : ""}` : ch.name} prompt={beat.prompt} options={beat.options} pcs={pcs} told={told} busy={busy}
+            take={(o) => void takeStory(o)} close={() => setLaterKey(sceneKey)} />
+        )}
+      </Director>
 
       {ap && apArea && apFoe && (
         <ApproachDeck title={apArea.name} st={ap} options={apOptions} pcs={pcs} busy={busy}
@@ -263,7 +307,7 @@ export default function Play() {
         </Card>
       )}
 
-      <Card title="What do you do?">
+      <Card title="All choices">
         {list.length === 0 ? <p className="text-sm text-muted">Nothing stands out: look around below.</p> : (
           <ol className="space-y-1.5" aria-label="Choices">
             {list.slice(0, 6).map((x) => (
@@ -319,4 +363,22 @@ export default function Play() {
       )}
     </div>
   );
+}
+
+/**
+ * Runs the story on by itself: once the segment is read, unsettled danger here deals the approach cards, and a single
+ * way on is taken after a moment (every page may try; the save only lands for the first).
+ */
+function Director({ sceneKey, ready, danger, beat, onDanger, onAuto, children }: {
+  sceneKey: string; ready: boolean; danger?: string; beat: StoryBeat; onDanger: () => void; onAuto: (o: StoryOption) => void; children?: ReactNode;
+}) {
+  const fired = useRef<string | null>(null);
+  const key = !ready ? null : danger ? `danger:${danger}` : beat.kind === "auto" ? `auto:${sceneKey}:${beat.option.id}` : null;
+  useEffect(() => {
+    if (!key || fired.current === key) return;
+    let done = false;
+    const t = setTimeout(() => { done = true; fired.current = key; if (danger) onDanger(); else if (beat.kind === "auto") onAuto(beat.option); }, danger ? 500 : 1400);
+    return () => { if (!done) clearTimeout(t); };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <>{children}</>;
 }

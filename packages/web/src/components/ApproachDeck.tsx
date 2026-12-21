@@ -9,10 +9,10 @@ import type { Skill } from "@cs/schema";
 import { Button } from "./ui";
 import { AiTag } from "./Horde";
 
-const odds = (c?: number) => (c === undefined ? undefined : c >= 0.7 ? { text: "Good odds", tone: "text-emerald-700 dark:text-emerald-300 bg-emerald-500/10" } : c >= 0.4 ? { text: "Even odds", tone: "text-amber-700 dark:text-amber-300 bg-amber-500/10" } : { text: "Long shot", tone: "text-rose-700 dark:text-rose-300 bg-rose-500/10" });
+export const odds = (c?: number) => (c === undefined ? undefined : c >= 0.7 ? { text: "Good odds", tone: "text-emerald-700 dark:text-emerald-300 bg-emerald-500/10" } : c >= 0.4 ? { text: "Even odds", tone: "text-amber-700 dark:text-amber-300 bg-amber-500/10" } : { text: "Long shot", tone: "text-rose-700 dark:text-rose-300 bg-rose-500/10" });
 
 /** One card: dealt in with a delay by its place in the hand. */
-function Card({ i, label, onClick, disabled, highlight, children }: { i: number; label: string; onClick?: () => void; disabled?: boolean; highlight?: boolean; children: ReactNode }) {
+export function DeckCard({ i, label, onClick, disabled, highlight, children }: { i: number; label: string; onClick?: () => void; disabled?: boolean; highlight?: boolean; children: ReactNode }) {
   const body = <div className="flex h-full flex-col gap-2 text-left">{children}</div>;
   const cls = `deal-in group relative flex min-h-44 w-full flex-col rounded-xl border bg-surface p-4 shadow-lg transition duration-200 ${highlight ? "border-accent-line" : "border-line"}`;
   return onClick ? (
@@ -63,23 +63,23 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
 
         {st.stage === "notice" && (
           <div className="grid gap-3 sm:max-w-sm">
-            <Card i={1} label="Roll Perception" onClick={noticeRoll} disabled={busy} highlight>
+            <DeckCard i={1} label="Roll Perception" onClick={noticeRoll} disabled={busy} highlight>
               <span className="text-xs font-semibold uppercase tracking-wider text-accent">Perception</span>
               <span className="font-serif text-2xl">Keep your eyes open</span>
               <span className="text-sm text-muted">Everyone rolls Perception. Anyone sharp enough notices what's waiting.</span>
               <span className="mt-auto text-xs text-subtle">{pcs.map((p) => `${p.name} ${signed(p.skills.perception)}`).join(" · ")}</span>
-            </Card>
+            </DeckCard>
           </div>
         )}
 
         {st.stage === "ambush" && (
           <div className="grid gap-3 sm:max-w-sm">
-            <Card i={1} label="Ambush" onClick={() => choose("ambushed")} disabled={busy} highlight>
+            <DeckCard i={1} label="Ambush" onClick={() => choose("ambushed")} disabled={busy} highlight>
               <span className="text-xs font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400">Nobody noticed</span>
               <span className="font-serif text-2xl">Ambush!</span>
               {st.notice && <Rolls rolls={st.notice.rolls} />}
               <span className="mt-auto text-sm font-medium text-accent">To the fight →</span>
-            </Card>
+            </DeckCard>
           </div>
         )}
 
@@ -91,7 +91,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
                 const o = odds(a.chance);
                 return (
                   <li key={a.id} className="flex">
-                    <Card i={i + 1} label={`Approach: ${a.title}`} onClick={() => pick(a)} disabled={busy} highlight={i === 0 && a.id !== "fight"}>
+                    <DeckCard i={i + 1} label={`Approach: ${a.title}`} onClick={() => pick(a)} disabled={busy} highlight={i === 0 && a.id !== "fight"}>
                       <span className="text-xs font-semibold uppercase tracking-wider text-accent">{a.skill ? titleCase(a.skill) : "Combat"}{a.group ? " · group" : ""}{a.custom ? " · your idea" : ""}</span>
                       <span className="font-serif text-2xl">{a.title}</span>
                       <span className="text-sm text-muted">{a.blurb}</span>
@@ -99,19 +99,19 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
                         {o && <span className={`rounded-full px-2 py-0.5 font-medium ${o.tone}`}>{o.text}</span>}
                         {roller(a) && <span className="text-subtle">{roller(a)}{bonus(a) !== undefined ? ` ${signed(bonus(a)!)}` : ""}</span>}
                       </span>
-                    </Card>
+                    </DeckCard>
                   </li>
                 );
               })}
               <li className="flex">
                 {idea === null ? (
-                  <Card i={options.length + 1} label="Something else" onClick={() => setIdea("")} disabled={busy}>
+                  <DeckCard i={options.length + 1} label="Something else" onClick={() => setIdea("")} disabled={busy}>
                     <span className="text-xs font-semibold uppercase tracking-wider text-subtle">Your idea</span>
                     <span className="font-serif text-2xl">Something else…</span>
                     <span className="text-sm text-muted">Say what you try. It becomes a roll, with what happens on a success and a failure.</span>
-                  </Card>
+                  </DeckCard>
                 ) : (
-                  <Card i={0} label="Your idea" highlight>
+                  <DeckCard i={0} label="Your idea" highlight>
                     <form className="flex h-full flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (idea.trim()) { propose(idea.trim()); setIdea(null); } }}>
                       <span className="text-xs font-semibold uppercase tracking-wider text-accent">Your idea</span>
                       <textarea autoFocus aria-label="What do you try?" value={idea} maxLength={200} rows={3} onChange={(e) => setIdea(e.target.value)}
@@ -123,7 +123,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
                         <Button type="button" variant="ghost" className="px-2 py-1 text-sm" onClick={() => setIdea(null)}>Cancel</Button>
                       </span>
                     </form>
-                  </Card>
+                  </DeckCard>
                 )}
               </li>
             </ul>
@@ -134,7 +134,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
           const c = st.custom.proposal, o = odds(custom.chance);
           return (
             <div className="grid gap-3 sm:max-w-xl">
-              <Card i={0} label="Your plan" highlight>
+              <DeckCard i={0} label="Your plan" highlight>
                 <span className="text-xs font-semibold uppercase tracking-wider text-accent">{st.custom.by}’s idea</span>
                 <span className="text-sm italic text-muted">“{st.custom.idea}”</span>
                 <span className="font-serif text-2xl">{c.title}{c.by === "writer" && <AiTag model={c.model} />}</span>
@@ -155,7 +155,7 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
                   <Button className="px-3 py-1 text-sm" disabled={busy} onClick={() => pick(custom)} aria-label="Roll it">Roll it</Button>
                   <Button variant="ghost" className="px-2 py-1 text-sm" disabled={busy} onClick={again}>Back to the cards</Button>
                 </span>
-              </Card>
+              </DeckCard>
             </div>
           );
         })()}
@@ -172,27 +172,27 @@ export function ApproachDeck({ title, st, options, pcs, busy, noticeRoll, pick, 
           );
           if (r.outcomes.length > 1) return (
             <div className="grid gap-3 sm:grid-cols-3">
-              <Card i={0} label="Result">{head}</Card>
-              <Card i={1} label="Slip past" onClick={() => choose("slip-past")} disabled={busy}>
+              <DeckCard i={0} label="Result">{head}</DeckCard>
+              <DeckCard i={1} label="Slip past" onClick={() => choose("slip-past")} disabled={busy}>
                 <span className="text-xs font-semibold uppercase tracking-wider text-accent">Avoid the fight</span>
                 <span className="font-serif text-2xl">Slip past</span>
                 <span className="text-sm text-muted">Leave them be and carry on unseen.</span>
-              </Card>
-              <Card i={2} label="Strike first" onClick={() => choose("strike-first")} disabled={busy} highlight>
+              </DeckCard>
+              <DeckCard i={2} label="Strike first" onClick={() => choose("strike-first")} disabled={busy} highlight>
                 <span className="text-xs font-semibold uppercase tracking-wider text-accent">Surprise</span>
                 <span className="font-serif text-2xl">Strike first</span>
                 <span className="text-sm text-muted">Attack from behind: they lose their first turn.</span>
-              </Card>
+              </DeckCard>
             </div>
           );
           const o = r.outcomes[0]!;
           const next = o === "reveal" || o === "nothing" ? { label: "Choose your approach →", act: again } : o === "flee" ? { label: "Move on →", act: () => choose("flee") } : { label: "To the fight →", act: () => choose(o) };
           return (
             <div className="grid gap-3 sm:max-w-md">
-              <Card i={0} label="Result" onClick={next.act} disabled={busy} highlight>
+              <DeckCard i={0} label="Result" onClick={next.act} disabled={busy} highlight>
                 {head}
                 <span className="mt-auto pt-1 text-sm font-medium text-accent">{next.label}</span>
-              </Card>
+              </DeckCard>
             </div>
           );
         })()}
