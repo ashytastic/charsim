@@ -6,14 +6,14 @@
  */
 import { useEffect, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { fightsAtRange, learnTactics, monsterSaves, normalizeSettings, pcFightsAtRange, planTurn, type Combatant, type CombatState, type Derived, type Diagonals, type Leniency, type Tactics, type TurnChoice, type TurnPlan, type Unit } from "@cs/engine";
+import { DISMISS_REASONS, fightsAtRange, LEARN_RATE, learnFromDismiss, learnTactics, monsterSaves, type DismissReason, normalizeSettings, pcFightsAtRange, planTurn, type Combatant, type CombatState, type Derived, type Diagonals, type Leniency, type Tactics, type TurnChoice, type TurnPlan, type Unit } from "@cs/engine";
 import type { Ability, Monster, StatEntry } from "@cs/schema";
 import { engineGrid, gridOf, tokensOf, type MapToken } from "../components/BattleGrid";
 import type { MapRow } from "../components/MapView";
 import { supabase } from "../lib/supabase";
 import type { Json } from "../lib/database.types";
 import { Button, Card } from "../components/ui";
-import type { RollMode, RollOpts } from "./CombatTurn";
+import type { CastFn, MonsterSpells, RollMode, RollOpts } from "./CombatTurn";
 
 type Pc = { name: string; d: Derived; hp: number; conditions: string[] };
 const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
@@ -71,21 +71,28 @@ export function unitsOf(map: MapRow, state: CombatState, byId: Map<string, Monst
   return out;
 }
 
-/** The DM picked another option than the AI's: learn from it (campaign settings "tactics", read fresh and written back). */
-export async function teachTactics(qc: QueryClient, campaignId: string, chosen: TurnChoice, proposed: TurnChoice) {
+/**
+ * Learn from the DM (campaign settings, read fresh and written back): `step` moves a set of weights at a rate. The
+ * monster's own kind learns at the full rate, the campaign as a whole at half: a lesson about bugbears is mostly
+ * about bugbears.
+ */
+export async function teachTactics(qc: QueryClient, campaignId: string, monsterId: string, step: (t: Tactics, rate: number) => Tactics) {
   const row = await supabase.from("campaigns").select("settings").eq("id", campaignId).single();
   if (row.error) throw new Error(row.error.message);
   const settings = normalizeSettings(row.data.settings);
-  const tactics = learnTactics(settings.tactics ?? {}, chosen.features, proposed.features);
-  const { error } = await supabase.from("campaigns").update({ settings: { ...settings, tactics } as unknown as NonNullable<Json> }).eq("id", campaignId);
+  const tactics = step(settings.tactics ?? {}, LEARN_RATE / 2);
+  const own = step(settings.tacticsBy?.[monsterId] ?? {}, LEARN_RATE);
+  const tacticsBy = { ...settings.tacticsBy, [monsterId]: own };
+  if (!Object.keys(own).length) delete tacticsBy[monsterId];
+  const { error } = await supabase.from("campaigns").update({ settings: { ...settings, tactics, tacticsBy } as unknown as NonNullable<Json> }).eq("id", campaignId);
   if (error) throw new Error(error.message);
   await qc.invalidateQueries({ queryKey: ["campaign", campaignId] });
-  return tactics;
 }
 
-export function AiTurn({ campaignId, qc, map, state, active, monster, byId, party, diagonals, leniency, tactics, roll, log }: {
+export function AiTurn({ campaignId, qc, map, state, active, monster, byId, party, diagonals, leniency, tactics, spells, cast, roll, log }: {
   campaignId: string; qc: QueryClient; map: MapRow | undefined; state: CombatState; active: Combatant; monster: Monster;
   byId: Map<string, Monster>; party: Map<string, Pc>; diagonals: Diagonals; leniency: Leniency; tactics?: Tactics;
+  spells?: MonsterSpells; cast: CastFn;
   roll: (c: Combatant, e: StatEntry, mode: RollMode, cost: number | undefined, opts: RollOpts) => void;
   log: (line: string) => void;
 }) {
@@ -93,6 +100,8 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
   const [status, setStatus] = useState<"open" | "done" | "dismissed">("open");
   const [taken, setTaken] = useState<TurnChoice | null>(null);
   const [learned, setLearned] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [lesson, setLesson] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const token = map ? tokensOf(map.tokens).find((t) => t.combatant === active.uid) : undefined;
 
@@ -100,7 +109,7 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
     if (!map || !token) return;
     try {
       const g = gridOf(map.grid)!;
-      setPlan(planTurn({ grid: engineGrid(g, diagonals), units: unitsOf(map, state, byId, party), me: active.uid, monster, spent: active.spent, moved: token.moved ?? 0, leniency, tactics }));
+      setPlan(planTurn({ grid: engineGrid(g, diagonals), units: unitsOf(map, state, byId, party), me: active.uid, monster, spent: active.spent, moved: token.moved ?? 0, leniency, tactics, casts: spells?.casts }));
       setError(null);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
@@ -109,7 +118,16 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
 
   if (!map) return <Card title="Monster AI"><p className="text-sm text-muted">Put this fight on a battle map to get suggestions: on the Maps page, add a battle map and “Add all” from this combat.</p></Card>;
   if (!token) return <Card title="Monster AI"><p className="text-sm text-muted">{active.name} isn't on the battle map “{map.name}”. Add it from the Maps page to get a suggestion.</p></Card>;
-  if (status === "dismissed") return null;
+  if (status === "dismissed") return lesson ? <Card title={`Monster AI: ${active.name}`}><p className="text-sm text-muted" role="status">Dismissed. {lesson}</p></Card> : null;
+  const dismiss = async (reason?: DismissReason) => {
+    if (reason && plan) {
+      try {
+        await teachTactics(qc, campaignId, monster.id, (t, rate) => learnFromDismiss(t, reason, plan.features, rate / 2));
+        setLesson(`The monster AI learned from it: “${DISMISS_REASONS[reason].toLowerCase()}” (see Campaign settings).`);
+      } catch (e) { setError(`Couldn't save what it learned: ${e instanceof Error ? e.message : String(e)}`); return; }
+    }
+    setStatus("dismissed");
+  };
 
   const doIt = async (pick: TurnChoice) => {
     if (!plan) return;
@@ -118,23 +136,32 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
       const err = await saveMapTokens(qc, campaignId, map, tokens);
       if (err) return setError(`Couldn't move the token: ${err.message}`);
     }
+    const castOf = (name: string) => spells?.casts.find((x) => x.entry.name === name);
+    const entryOf = (name: string) => monster.actions.find((x) => x.name === name) ?? castOf(name)?.entry;
     for (const a of pick.attacks) {
-      const e = monster.actions.find((x) => x.name === a.entry);
-      if (e) roll(active, e, a.mode, undefined, { target: a.target, option: a.option });
+      const e = entryOf(a.entry), c = castOf(a.entry);
+      if (e) roll(active, e, a.mode, undefined, { target: a.target, option: a.option, ...(c?.auto ? { damage: c.damage } : {}) });
     }
     if (pick.area) {
-      const e = monster.actions.find((x) => x.name === pick.area!.entry);
+      const e = entryOf(pick.area.entry);
       if (e) roll(active, e, "normal", undefined, { targets: [...pick.area.targets, ...pick.area.allies] });
+    }
+    // a spell spends its slot or daily use once, however many darts or rays
+    for (const name of new Set([...pick.attacks.map((a) => a.entry), ...(pick.area ? [pick.area.entry] : [])])) {
+      const c = castOf(name);
+      if (c) cast(active, c.entry.name, c.pool);
     }
     log(`${active.name} (AI${pick === plan ? "" : ", the DM's pick"}): ${pick.summary}`);
     setTaken(pick);
     setStatus("done");
     // another option than its own: the AI learns from the DM's choice
     if (pick !== plan) {
-      try { await teachTactics(qc, campaignId, pick, plan); setLearned(true); } catch (e) { setError(`Couldn't save what it learned: ${e instanceof Error ? e.message : String(e)}`); }
+      try { await teachTactics(qc, campaignId, monster.id, (t, rate) => learnTactics(t, pick.features, plan.features, rate)); setLearned(true); } catch (e) { setError(`Couldn't save what it learned: ${e instanceof Error ? e.message : String(e)}`); }
     }
   };
-  const spells = monster.traits.some((t) => /spellcasting/i.test(t.name));
+  const planned = new Set(spells?.casts.map((x) => x.spell));
+  const unplanned = spells ? spells.casting.spells.filter((s) => !s.spell || !planned.has(s.spell)).map((s) => s.name) : [];
+  const spellcaster = monster.traits.some((t) => /spellcasting/i.test(t.name));
 
   return (
     <Card title={`Monster AI: ${active.name}`} actions={<span className="text-xs text-subtle">leniency {leniency}</span>}>
@@ -147,7 +174,8 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
           )}
           <ul className="list-disc space-y-0.5 pl-5 text-muted" aria-label="Why">
             {plan.why.map((w, i) => <li key={i}>{w}</li>)}
-            {spells && <li>It can cast spells: those aren't planned yet, so weigh them yourself.</li>}
+            {spellcaster && !spells && <li>It can cast spells: the spell list isn't loaded, so weigh them yourself.</li>}
+            {unplanned.length > 0 && <li>Spells it doesn't plan (control, support, or none left to cast them with): {unplanned.join(", ")}. Weigh them yourself.</li>}
           </ul>
           {plan.alternatives.length > 0 && status !== "done" && (
             <details className="text-xs text-muted">
@@ -168,7 +196,16 @@ export function AiTurn({ campaignId, qc, map, state, active, monster, byId, part
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => void doIt(plan)}>Do it</Button>
               <Button variant="secondary" onClick={think}>Plan again</Button>
-              <Button variant="ghost" onClick={() => setStatus("dismissed")}>Dismiss</Button>
+              <Button variant="ghost" aria-expanded={asking} onClick={() => setAsking(!asking)}>Dismiss</Button>
+            </div>
+          )}
+          {asking && status !== "done" && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Why dismiss it">
+              <span className="text-subtle">Why? It learns from this:</span>
+              {(Object.keys(DISMISS_REASONS) as DismissReason[]).filter((r) => r !== "spell" || (plan.features.spell ?? 0) > 0).map((r) => (
+                <Button key={r} variant="secondary" className="px-2 py-0.5 text-xs" onClick={() => void dismiss(r)}>{DISMISS_REASONS[r]}</Button>
+              ))}
+              <Button variant="ghost" className="px-2 py-0.5 text-xs" onClick={() => void dismiss()}>No reason, just dismiss</Button>
             </div>
           )}
         </div>

@@ -20,6 +20,9 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint?: stri
   );
 }
 
+/** A monster id as a name: "bugbear-chief" → "Bugbear chief". */
+const kindName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1).replace(/-/g, " ");
+
 export default function CampaignSettings() {
   const { id = "" } = useParams();
   const qc = useQueryClient();
@@ -92,13 +95,22 @@ export default function CampaignSettings() {
           <p className="mt-1 text-xs text-muted">How the combat tracker's monster suggestions treat the party. You approve every suggestion.</p>
         </div>
         <div className="mt-3" aria-label="What the monster AI learned">
-          <p className="text-sm font-medium">What the monster AI learned from your picks</p>
-          {describeTactics(cur.tactics ?? {}).length ? (
+          <p className="text-sm font-medium">What the monster AI learned from you</p>
+          {describeTactics(cur.tactics ?? {}).length || Object.keys(cur.tacticsBy ?? {}).length ? (
             <>
-              <ul className="mt-1 list-disc pl-5 text-sm text-muted">{describeTactics(cur.tactics ?? {}).map((t) => <li key={t}>Monsters {t}</li>)}</ul>
-              <Button variant="ghost" className="mt-1 px-2 py-0.5 text-xs" onClick={() => set({ tactics: {} })}>Forget what it learned</Button>
+              {describeTactics(cur.tactics ?? {}).length > 0 && (
+                <ul className="mt-1 list-disc pl-5 text-sm text-muted">{describeTactics(cur.tactics ?? {}).map((t) => <li key={t}>Monsters {t}</li>)}</ul>
+              )}
+              {Object.entries(cur.tacticsBy ?? {}).filter(([, t]) => describeTactics(t).length).map(([id, t]) => (
+                <div key={id} className="mt-1 flex flex-wrap items-baseline gap-x-2 text-sm text-muted" aria-label={`Learned for ${kindName(id)}`}>
+                  <span className="font-medium text-ink">{kindName(id)}:</span>
+                  <span>{describeTactics(t).join("; ")}</span>
+                  <button type="button" className="text-xs text-subtle hover:underline" onClick={() => { const by = { ...cur.tacticsBy }; delete by[id]; set({ tacticsBy: by }); }}>forget</button>
+                </div>
+              ))}
+              <Button variant="ghost" className="mt-1 px-2 py-0.5 text-xs" onClick={() => set({ tactics: {}, tacticsBy: {} })}>Forget everything it learned</Button>
             </>
-          ) : <p className="mt-1 text-xs text-muted">Nothing yet. When you pick one of the other options a monster considered instead of its suggestion, it leans a little more toward choices like yours next time.</p>}
+          ) : <p className="mt-1 text-xs text-muted">Nothing yet. When you pick another option than a monster's suggestion, or dismiss one and say why, it leans a little more toward what you wanted next time: monsters of that kind most, all monsters a little.</p>}
         </div>
       </Card>
 

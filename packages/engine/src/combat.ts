@@ -30,6 +30,8 @@ export type Combatant = {
   /** Recharge abilities ("Recharge 5–6" → 5), and those spent: rolled for at the start of its turn (MM p. 11). */
   recharge?: Record<string, number>;
   spent?: string[];
+  /** Spells it cast, per pool ("slot:3", a per-day use): engine monster-spells.ts. */
+  castUsed?: Record<string, number>;
   /** Spells and effects players put on it (combat_events), ended by their caster. */
   effects?: CombatEffect[];
   note?: string;

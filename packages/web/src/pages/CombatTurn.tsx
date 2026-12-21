@@ -6,12 +6,15 @@
  */
 import { useState } from "react";
 import { Link } from "react-router";
-import { hitDamage, multiattackPlan, signed, type Combatant, type DamagePart } from "@cs/engine";
+import { hitDamage, multiattackPlan, signed, type Combatant, type DamagePart, type MonsterCasting, type SpellCast } from "@cs/engine";
 import type { Monster, StatEntry } from "@cs/schema";
 import { Button, Card } from "../components/ui";
 
 export type RollMode = "normal" | "advantage" | "disadvantage";
-export type RollOpts = { option?: number; target?: string; targets?: string[] };
+/** damage: what an entry with no attack and no save deals (a spell's darts that always hit). */
+export type RollOpts = { option?: number; target?: string; targets?: string[]; damage?: DamagePart[] };
+export type CastFn = (who: Combatant, spell: string, pool?: string) => void;
+export type MonsterSpells = { casting: MonsterCasting; casts: SpellCast[] };
 type RollFn = (who: Combatant, e: StatEntry, mode: RollMode, cost: number | undefined, opts: RollOpts) => void;
 type UseFn = (who: Combatant, e: StatEntry, cost?: number) => void;
 
@@ -19,9 +22,9 @@ const ABIL: Record<string, string> = { str: "Str", dex: "Dex", con: "Con", int: 
 export const damageText = (parts: DamagePart[]) => parts.map((d) => `${d.dice ?? d.average} ${d.type}`).join(" + ");
 const isMulti = (e: StatEntry) => /^multiattack/i.test(e.name);
 
-export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet }: {
+export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet, spells, cast }: {
   c: Combatant; m?: Monster; others: Combatant[]; monsterOf: (c: Combatant) => Monster | undefined;
-  roll: RollFn; use: UseFn; sheet?: string;
+  roll: RollFn; use: UseFn; sheet?: string; spells?: MonsterSpells; cast: CastFn;
 }) {
   const [target, setTarget] = useState<string | undefined>();
   const [mode, setMode] = useState<RollMode>("normal");
@@ -60,6 +63,7 @@ export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet }: {
           </div>
           <EntryButtons who={c} m={m} entries={m.actions} mode={mode} options={options} setOption={(n, i) => setOptions({ ...options, [n]: i })}
             opts={opts} roll={roll} use={use} shown={shown} setShown={setShown} />
+          {spells && spells.casting.spells.length > 0 && <SpellButtons who={c} spells={spells} mode={mode} target={target} roll={roll} cast={cast} />}
         </>)}
         {legendaryOthers.length > 0 && (
           <div className="space-y-2 border-t border-line pt-2">
@@ -79,6 +83,53 @@ export function TurnPanel({ c, m, others, monsterOf, roll, use, sheet }: {
         )}
       </div>
     </Card>
+  );
+}
+
+/**
+ * Its spells: what it has left per slot level or daily use, a button per damage spell it can cast now (rolled at the
+ * picked target, the slot spent), and a plain "cast" for the rest (the slot spent and logged; the DM plays it out).
+ */
+export function SpellButtons({ who, spells, mode, target, roll, cast }: {
+  who: Combatant; spells: MonsterSpells; mode: RollMode; target?: string; roll: RollFn; cast: CastFn;
+}) {
+  const { casting, casts } = spells;
+  const left = (key: string) => (casting.pools.find((p) => p.key === key)?.max ?? 0) - (who.castUsed?.[key] ?? 0);
+  const rolled = new Set(casts.map((x) => x.spell));
+  const detail = (x: SpellCast) => {
+    const dmg = damageText(x.entry.attack?.damage ?? x.entry.save?.damage ?? x.damage);
+    if (x.entry.attack) return `${x.count > 1 ? `${x.count}× ` : ""}${signed(x.entry.attack.toHit)} · ${dmg}`;
+    if (x.save) return `DC ${x.save.dc} ${ABIL[x.save.ability]} · ${dmg}${x.save.half ? " (half)" : ""}${x.area ? " · area" : ""}`;
+    return `${x.count}× ${dmg}, always hits`;
+  };
+  return (
+    <div className="space-y-1.5 border-t border-line pt-2 text-sm" aria-label={`Spells of ${who.name}`}>
+      <p className="text-xs text-subtle">Spells{casting.pools.length ? ": " : ""}{casting.pools.map((p) => `${p.label} ${Math.max(0, left(p.key))}/${p.max}`).join(" · ")}</p>
+      <ul className="flex flex-wrap gap-1.5">
+        {casts.map((x) => (
+          <li key={x.entry.name}>
+            <Button variant="secondary" className="px-2 py-0.5 text-xs" aria-label={`Cast ${x.entry.name} (${who.name})`} onClick={() => {
+              for (let i = 0; i < (x.area ? 1 : x.count); i++) roll(who, x.entry, mode, undefined, { target, ...(x.auto ? { damage: x.damage } : {}) });
+              cast(who, x.entry.name, x.pool);
+            }}>
+              <span className="font-medium">{x.entry.name}</span> <span className="opacity-75">{detail(x)}</span>
+            </Button>
+          </li>
+        ))}
+        {casting.spells.filter((sp) => !sp.spell || !rolled.has(sp.spell)).map((sp) => {
+          const pool = sp.pools.find((k) => left(k) > 0);
+          const none = sp.pools.length > 0 && !pool;
+          return (
+            <li key={sp.name}>
+              <Button variant="ghost" className="px-2 py-0.5 text-xs" disabled={none} title={none ? "Nothing left to cast it with" : "Spend it and log it; play the spell out yourself"}
+                aria-label={`Cast ${sp.name} (${who.name})`} onClick={() => cast(who, sp.name + (pool?.startsWith("slot:") ? ` (level ${pool.slice(5)} slot)` : ""), pool)}>
+                {sp.name}{pool?.startsWith("slot:") ? <span className="opacity-60"> · L{pool.slice(5)}</span> : sp.pools.length ? null : <span className="opacity-60"> · at will</span>}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

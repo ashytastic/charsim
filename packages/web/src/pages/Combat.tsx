@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   normalizeSettings, fateTriggers, addCharacter, addLair, addMonsters, applyCombatEvent, combatOrder, effectDice, type CombatEvent, type CombatHpEvent, hitDamage, rollDamage, rollMonsterAttack, useAbility, type MonsterSave, type RolledPart, damageCombatant, derive, healCombatant, newCombat, nextTurn, normalizeCharacter, previousTurn,
   crText, endFight, removeCombatant, signed, titleCase, updateCombatant, type CombatState, type Combatant, type Derived, type Group,
+  castOptions, parseCasting, spellIndex, tacticsFor, type MonsterCasting, type SpellCast,
 } from "@cs/engine";
 import { CONDITIONS, DAMAGE_TYPES, type AdventureFlow, type Monster, type StatEntry } from "@cs/schema";
 import { useMyCampaigns, useProfile } from "../lib/auth";
@@ -94,6 +95,14 @@ export default function Combat() {
     }).filter((x): x is NonNullable<typeof x> => !!x));
   }, [characters.data, content]);
 
+  /** A monster's spells: read from its stat block once per monster, then what it can cast with what it has left. */
+  const castings = useMemo(() => {
+    const out = new Map<string, MonsterCasting>();
+    if (!content) return out;
+    const lookup = spellIndex(content.spells.values());
+    for (const m of byId.values()) if ([...m.traits, ...m.actions].some((t) => /spellcasting/i.test(t.name))) out.set(m.id, parseCasting(m, lookup));
+    return out;
+  }, [content, byId]);
   const [state, setState] = useState<CombatState | null>(null);
   const [saved, setSaved] = useState<"saved" | "saving" | "error">("saved");
   const data = useRef<EncounterData>({});
@@ -211,8 +220,22 @@ export default function Combat() {
       setRolls((x) => [{ ...base, name, parts: a.miss ? [] : a.parts, attack: a, magical: e.attack!.kind.includes("spell"), ...(hit.rider && e.save ? { rider: e.save as MonsterSave } : {}) }, ...x].slice(0, 20));
     } else if (e.save) {
       setRolls((x) => [{ ...base, name: e.name, parts: rollDamage(e.save!.damage ?? [], cryptoRng), save: e.save as MonsterSave, magical: true }, ...x].slice(0, 20));
+    } else if (opts.damage?.length) {
+      // damage that always lands (a spell's darts): no attack roll, no save
+      setRolls((x) => [{ ...base, name: e.name, parts: rollDamage(opts.damage!, cryptoRng), magical: true }, ...x].slice(0, 20));
     }
   };
+  const spellsOf = (c: Combatant): { casting: MonsterCasting; casts: SpellCast[] } | undefined => {
+    const casting = c.monster ? castings.get(c.monster) : undefined;
+    if (!casting || !content) return undefined;
+    return { casting, casts: castOptions(casting, c.castUsed, content.spells, content.spellDamage) };
+  };
+  /** Spend a spell slot or daily use (none for at-will), and log the cast. */
+  const cast = (c: Combatant, spell: string, pool?: string) =>
+    set((s) => {
+      const n = pool ? updateCombatant(s, c.uid, (x) => ({ ...x, castUsed: { ...x.castUsed, [pool]: (x.castUsed?.[pool] ?? 0) + 1 } })) : s;
+      return { ...n, log: [...(n.log ?? []), `${c.name} casts ${spell}`].slice(-50) };
+    });
   /** An attack's rider: the target's saving throw, as its own roll. */
   const rollRider = (r: Roll, target?: string) => {
     const save = r.rider!;
@@ -321,11 +344,13 @@ export default function Combat() {
       <FateAlerts campaignId={id} fate={fate} triggers={fateFound} forget={fateForget} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
       {state.round > 0 && active?.kind === "monster" && active.monster && byId.has(active.monster) && (active.hp === undefined || active.hp > 0) && (
         <AiTurn key={`${active.uid}:${state.round}`} campaignId={id} qc={qc} map={battleMap} state={state} active={active} monster={byId.get(active.monster)!} byId={byId} party={party}
-          diagonals={normalizeSettings(campaign.data.settings).diagonals} leniency={normalizeSettings(campaign.data.settings).leniency} tactics={normalizeSettings(campaign.data.settings).tactics}
+          diagonals={normalizeSettings(campaign.data.settings).diagonals} leniency={normalizeSettings(campaign.data.settings).leniency} tactics={tacticsFor(normalizeSettings(campaign.data.settings).tactics, normalizeSettings(campaign.data.settings).tacticsBy?.[active.monster])}
+          spells={spellsOf(active)} cast={cast}
           roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} log={(line) => set((s) => ({ ...s, log: [...(s.log ?? []), line].slice(-50) }))} />
       )}
       {state.round > 0 && active && (
         <TurnPanel key={active.uid} c={active} m={active.monster ? byId.get(active.monster) : undefined} others={live} monsterOf={(c) => (c.monster ? byId.get(c.monster) : undefined)}
+          spells={spellsOf(active)} cast={cast}
           roll={(c, e, mode, cost, opts) => roll(c, e, mode, cost, opts)} use={useAction} sheet={active.character ? `/character/${active.character}/play` : undefined} />
       )}
 

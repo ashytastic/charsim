@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Monster, StatEntry } from "@cs/schema";
-import { areaOf, attackMode, describeTactics, fightsAtRange, hitChance, learnTactics, planTurn, saveChance, type Unit } from "./ai.ts";
+import { areaOf, attackMode, describeTactics, fightsAtRange, hitChance, learnFromDismiss, learnTactics, planTurn, saveChance, tacticsFor, type Unit } from "./ai.ts";
 import { blankGrid, distanceFt } from "./grid.ts";
 
 // Invented creatures (app/ is public: no book text here).
@@ -157,5 +157,22 @@ describe("archers keep behind their melee allies", () => {
   it("with no melee ally there's no line to keep behind", () => {
     const p = planTurn({ grid: g, units: [M("a", 8, 5), U("fighter", 14, 5)], me: "a", monster: archer });
     expect(p.why.some((w) => /behind its allies/.test(w))).toBe(false);
+  });
+});
+
+describe("dismissals and per-kind weights", () => {
+  it("a dismissal with a reason nudges the weights half a pick's step", () => {
+    const p = { approach: 1, risk: 1.2, exposed: 2, distance: 0, focus: 0, backline: 1 };
+    const r = learnFromDismiss({}, "reckless", p);
+    expect(r.risk).toBeLessThan(0);
+    expect(r.exposed).toBe(-0.5);
+    expect(r.approach).toBeLessThan(0);
+    expect(learnFromDismiss({}, "timid", p)).toMatchObject({ approach: 0.25 });
+    expect(learnFromDismiss({}, "target", p)).toEqual({ focus: 0.5, backline: -0.5 });
+    expect(learnFromDismiss({}, "spell", { spell: 1, area: 1 })).toEqual({ spell: -0.5, area: -0.5 });
+  });
+  it("a monster plays by the campaign's weights plus its own kind's", () => {
+    expect(tacticsFor({ focus: 1, risk: -1 }, { focus: 0.5, risk: 1 })).toEqual({ focus: 1.5 });
+    expect(tacticsFor(undefined, { area: 2 })).toEqual({ area: 2 });
   });
 });

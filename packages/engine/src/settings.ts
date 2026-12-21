@@ -29,6 +29,8 @@ export type CampaignSettings = {
   leniency: "off" | "gentle" | "kind";
   /** What the monster AI learned from the DM's picks (engine learnTactics): a weight per tactic feature, ±6. */
   tactics?: Tactics;
+  /** What each kind of monster learned on its own (by monster id), added to `tactics` for it. */
+  tacticsBy?: Record<string, Tactics>;
 };
 
 export const DEFAULT_SETTINGS: CampaignSettings = {
@@ -56,8 +58,13 @@ export function normalizeSettings(raw: unknown): CampaignSettings {
   if (!Array.isArray(merged.books)) merged.books = [];
   if (merged.diagonals !== "5-10") merged.diagonals = "5";
   if (!["off", "gentle", "kind"].includes(merged.leniency)) merged.leniency = "gentle";
-  const t = (merged.tactics && typeof merged.tactics === "object" ? merged.tactics : {}) as Record<string, unknown>;
-  merged.tactics = Object.fromEntries(TACTIC_FEATURES.flatMap((f) => (typeof t[f] === "number" && Number.isFinite(t[f]) ? [[f, Math.max(-6, Math.min(6, t[f] as number))]] : [])));
+  const clean = (raw: unknown): Tactics => {
+    const t = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    return Object.fromEntries(TACTIC_FEATURES.flatMap((f) => (typeof t[f] === "number" && Number.isFinite(t[f]) ? [[f, Math.max(-6, Math.min(6, t[f] as number))]] : [])));
+  };
+  merged.tactics = clean(merged.tactics);
+  const by = (merged.tacticsBy && typeof merged.tacticsBy === "object" ? merged.tacticsBy : {}) as Record<string, unknown>;
+  merged.tacticsBy = Object.fromEntries(Object.entries(by).map(([k, v]) => [k, clean(v)] as const).filter(([, v]) => Object.keys(v).length));
   return merged;
 }
 

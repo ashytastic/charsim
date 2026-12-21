@@ -10,6 +10,7 @@
  */
 import type { Ability, Monster, StatEntry } from "@cs/schema";
 import type { Derived } from "./derive.ts";
+import type { SpellCast } from "./monster-spells.ts";
 import { areaSquares, cover, COVER_BONUS, distanceFt, footprint, movement, opportunityAttacks, SQUARE_FT, type Area, type BattleGrid, type Square, type Token } from "./grid.ts";
 import { hitDamage, multiattackPlan } from "./monster-turn.ts";
 
@@ -33,9 +34,10 @@ export type PlannedArea = { entry: string; shape: AreaShape; targets: string[]; 
 /**
  * What a turn option looks like to the learning (each 0 to about 1): how far it moves, the opportunity attacks it
  * risks, how many enemies can hit it where it ends, how far it ends from the nearest enemy, how much of its damage
- * goes to wounded targets and to the enemy's back line, and whether it uses an area ability.
+ * goes to wounded targets and to the enemy's back line, whether it uses an area ability, and the spell slot it spends
+ * (level / 3; at-will spells 0, a daily use 1).
  */
-export const TACTIC_FEATURES = ["approach", "risk", "exposed", "distance", "focus", "backline", "area"] as const;
+export const TACTIC_FEATURES = ["approach", "risk", "exposed", "distance", "focus", "backline", "area", "spell"] as const;
 export type TacticFeature = (typeof TACTIC_FEATURES)[number];
 export type Features = Partial<Record<TacticFeature, number>>;
 /** Learned weights per feature (campaign settings "tactics"), added to every option's score. */
@@ -57,12 +59,14 @@ export type TurnInput = {
   spent?: string[]; moved?: number; leniency?: Leniency;
   /** What the DM's past picks taught it (learnTactics). */
   tactics?: Tactics;
+  /** Damage spells it can cast now (castOptions): planned like its attacks and breath, a slot or daily use costs a little. */
+  casts?: SpellCast[];
 };
 
 /** How far behind its melee allies an archer likes to stand (our number: one 5-ft square, a point per square short). */
 const SCREEN_FT = 5;
 /** How far one pick moves the weights, and their bounds, in points of expected damage per unit of a feature. Our numbers. */
-const LEARN_RATE = 1, LEARN_MAX = 6;
+export const LEARN_RATE = 1, LEARN_MAX = 6;
 /**
  * The DM picked `chosen` over the AI's `proposed`: move each weight toward what the chosen option has more of
  * (a perceptron step), within ±6. Picking the proposal itself changes nothing.
@@ -85,12 +89,40 @@ const TACTIC_WORDS: Record<TacticFeature, [string, string]> = {
   focus: ["finish off wounded targets", "spread their damage"],
   backline: ["go for the archers and casters", "leave the back line alone"],
   area: ["use breath weapons and other areas more", "use areas less"],
+  spell: ["spend their spell slots more freely", "save their spell slots"],
 };
 /** What the learned weights mean, in words, strongest first. */
 export const describeTactics = (t: Tactics) =>
   TACTIC_FEATURES.filter((f) => Math.abs(t[f] ?? 0) >= 0.1).sort((a, b) => Math.abs(t[b]!) - Math.abs(t[a]!))
     .map((f) => `${TACTIC_WORDS[f][t[f]! > 0 ? 0 : 1]} (${t[f]! > 0 ? "+" : ""}${t[f]})`);
-export const learnedValue = (t: Tactics | undefined, f: Features) => TACTIC_FEATURES.reduce((s, k) => s + (t?.[k] ?? 0) * (f[k] ?? 0), 0);
+/** Why the DM dismissed a suggestion: each nudges the weights as if they had picked the turn the reason asks for. */
+export const DISMISS_REASONS = {
+  reckless: "Too reckless",
+  timid: "Too timid",
+  target: "Wrong target",
+  spell: "Save its spells",
+} as const;
+export type DismissReason = keyof typeof DISMISS_REASONS;
+/** Half a pick's step: a dismissal says less than a chosen alternative. */
+export function learnFromDismiss(t: Tactics, reason: DismissReason, proposed: Features, rate = LEARN_RATE / 2): Tactics {
+  const p = proposed;
+  const wanted: Features =
+    reason === "reckless" ? { ...p, risk: 0, exposed: Math.max(0, (p.exposed ?? 0) - 1), approach: (p.approach ?? 0) / 2, distance: (p.distance ?? 0) + 0.5 }
+    : reason === "timid" ? { ...p, approach: (p.approach ?? 0) + 0.5, distance: Math.max(0, (p.distance ?? 0) - 0.5) }
+    : reason === "target" ? { ...p, focus: 1 - (p.focus ?? 0), backline: 1 - (p.backline ?? 0) }
+    : { ...p, spell: 0, area: 0 };
+  return learnTactics(t, wanted, p, rate);
+}
+/** The weights a monster plays by: the campaign's, plus what its own kind learned. */
+export const tacticsFor = (all: Tactics | undefined, own: Tactics | undefined): Tactics =>
+  Object.fromEntries(TACTIC_FEATURES.flatMap((f) => { const v = (all?.[f] ?? 0) + (own?.[f] ?? 0); return v ? [[f, Math.round(v * 100) / 100]] : []; }));
+/** Added to an option's score: every learned weight but "spell", which scales it instead (spellFactor). */
+export const learnedValue = (t: Tactics | undefined, f: Features) => TACTIC_FEATURES.reduce((s, k) => (k === "spell" ? s : s + (t?.[k] ?? 0) * (f[k] ?? 0)), 0);
+/**
+ * Saving spell slots is about how much better the spell must be, so the "spell" weight multiplies a spell's worth:
+ * e^(weight × feature / 3), between 0.1 and 2 (our numbers). At −6, a 3rd-level area spell needs a real crowd.
+ */
+export const spellFactor = (t: Tactics | undefined, f: Features) => clamp(Math.exp(((t?.spell ?? 0) * (f.spell ?? 0)) / 3), 0.1, 2);
 
 /** How much more an attack of its own style is worth to it (brute: melee, archer: ranged). Our weight. */
 const ROLE_BONUS = 1.2;
@@ -119,7 +151,21 @@ export function attackMode(attacker: Pick<Unit, "conditions">, target: Pick<Unit
 
 // ---------------------------------------------------------------- what the monster can do
 
-type Weapon = { entry: StatEntry; melee: boolean; toHit: number; avg: number; option: number; reach: number; normal: number; long: number };
+type Weapon = {
+  entry: StatEntry; melee: boolean; toHit: number; avg: number; option: number; reach: number; normal: number; long: number;
+  /** Spells: a single-target save (Sacred Flame) or darts that always hit (Magic Missile) instead of an attack roll. */
+  save?: { ability: Ability; dc: number; half: boolean }; auto?: boolean;
+};
+/** What spending a spell slot or a daily use is worth, in damage points (our numbers): a big spell waits for a good moment. */
+export const spellCost = (c: Pick<SpellCast, "slot" | "pool">) => (c.slot ? 1 + 1.5 * c.slot : c.pool ? 3 : 0);
+/** A damage spell as one of its weapons. */
+function castWeapons(casts: SpellCast[]): Weapon[] {
+  return casts.filter((c) => !c.area).flatMap((c): Weapon[] => {
+    if (c.entry.attack) return weaponsOf([c.entry]);
+    const range = c.range || 5;
+    return [{ entry: c.entry, melee: false, toHit: 0, avg: c.avg, option: 0, reach: 0, normal: range, long: range, ...(c.save ? { save: c.save } : {}), ...(c.auto ? { auto: true } : {}) }];
+  });
+}
 const sum = (parts: { average: number }[]) => parts.reduce((t, p) => t + p.average, 0);
 
 /** Attack entries as melee and ranged uses, each with the damage alternative that suits it. */
@@ -268,15 +314,19 @@ export function planTurn(input: TurnInput): TurnPlan {
     } else if (t.pc && leniency === "kind" && t.hp <= t.maxHp / 4) v *= 0.6;
     return v;
   };
-  const big = (e: StatEntry) => !!(e.usage?.recharge || e.usage?.perDay);
+  const casts = input.casts ?? [];
+  const castOf = (entry: string) => casts.find((c) => c.entry.name === entry);
+  const big = (e: StatEntry) => { const c = castOf(e.name); return c ? c.slot >= 3 || (!!c.pool && !c.slot) : !!(e.usage?.recharge || e.usage?.perDay); };
   const holdBack = (e: StatEntry) => (big(e) && struggling ? (leniency === "kind" ? 0 : leniency === "gentle" ? 0.6 : 1) : 1);
 
   // ---- attacks from a square: Multiattack (each attack picks its own target) or the best single attack
-  const weapons = weaponsOf(monster.actions);
+  const spellWeapons = castWeapons(casts);
+  const weapons = [...weaponsOf(monster.actions), ...spellWeapons];
   const multi = monster.actions.find((e) => /^multiattack/i.test(e.name));
   const plan = multi ? multiattackPlan(multi.text, monster.actions) : undefined;
   const ranged = weapons.filter((w) => !w.melee), melee = weapons.filter((w) => w.melee);
-  const archer = archerOf(weapons);
+  const archer = archerOf(weapons.filter((w) => !w.save && !w.auto)) || (spellWeapons.length > 0 && fightsAtRange(monster));
+  if (casts.length) why.push(`Spells it can cast now: ${casts.map((c) => c.entry.name).join(", ")}.`);
   if (archer) why.push(`${monster.name} fights best at range: it keeps its distance.`);
 
   const attacksFrom = (sq: Square, withCover: boolean): Option => {
@@ -290,14 +340,21 @@ export function planTurn(input: TurnInput): TurnPlan {
           if (t.uid === me.uid || t.side === me.side) continue;
           const dist = distanceFt(at, t, d);
           if (w.melee ? dist > w.reach : dist > w.long) continue;
-          let ac = t.ac;
+          let ac = t.ac, bonus = 0;
           if (withCover && !w.melee) {
             const c = cover(grid, tokens, at, t);
             if (c === "total") continue;
             ac += COVER_BONUS[c];
+            bonus = COVER_BONUS[c];
           }
-          const mode = attackMode(at, t, dist, !w.melee && (dist > w.normal || pressed));
-          const expected = w.avg * hitChance(w.toHit, ac, mode);
+          if ((w.save || w.auto) && dist > w.normal) continue;
+          const mode = w.save || w.auto ? "normal" : attackMode(at, t, dist, !w.melee && (dist > w.normal || pressed));
+          let expected: number;
+          if (w.auto) expected = w.avg;
+          else if (w.save) {
+            const ok = saveChance(w.save.dc, (t.saves?.[w.save.ability] ?? 2) + (w.save.ability === "dex" ? bonus : 0));
+            expected = w.avg * ((1 - ok) + (w.save.half ? ok / 2 : 0));
+          } else expected = w.avg * hitChance(w.toHit, ac, mode);
           // role: brutes would rather swing than throw, archers rather shoot than stab
           const v = valueOf(t, expected) * (w.melee === !archer ? ROLE_BONUS : 1);
           if (!best || v > best.v) best = { a: { entry: w.entry.name, target: t.uid, mode, option: w.option, expected, melee: w.melee }, v };
@@ -318,10 +375,17 @@ export function planTurn(input: TurnInput): TurnPlan {
       const ns: string[] = [];
       let v = 0;
       for (const a of list) { v += valueOf(units.find((u) => u.uid === a.target)!, a.expected, ns) * (a.melee === !archer ? ROLE_BONUS : 1); dealt.set(a.target, (dealt.get(a.target) ?? 0) + a.expected); }
+      // a spell: what the slot or daily use costs, once per cast; big ones held back while the party struggles
+      for (const name of new Set(list.map((a) => a.entry))) {
+        const c = castOf(name);
+        if (!c) continue;
+        v = v * holdBack(c.entry) - spellCost(c);
+        ns.push(`${c.entry.name}${c.slot ? ` uses a level ${c.slot} slot` : c.pool ? " uses a daily casting" : " is at will"}${c.slot || c.pool ? ` (counts as ${spellCost(c)} damage)` : ""}.`);
+      }
       if (v > score) { score = v; attacks = list; notes = ns; }
     };
     if (plan) tryRoutine(plan);
-    for (const w of weapons) tryRoutine([{ name: w.entry.name, count: 1 }]);
+    for (const w of weapons) tryRoutine([{ name: w.entry.name, count: castOf(w.entry.name)?.count ?? 1 }]);
     for (const t of units) {
       // a downed character next to where it starts or ends its move: say why it doesn't attack them
       if (t.pc && !up(t) && leniency !== "off" && melee.some((w) => distanceFt(at, t, d) <= w.reach || distanceFt(me, t, d) <= w.reach)) notes.push(`${t.name} is down: left alone (leniency ${leniency}).`);
@@ -331,7 +395,7 @@ export function planTurn(input: TurnInput): TurnPlan {
   };
 
   // ---- area saves (breath weapons, auras) from a square
-  const areaEntries = monster.actions.filter((e) => e.save && !e.attack && !input.spent?.includes(e.name) && areaOf(e.text));
+  const areaEntries = [...monster.actions.filter((e) => e.save && !e.attack && !input.spent?.includes(e.name) && areaOf(e.text)), ...casts.filter((c) => c.area && areaOf(c.entry.text)).map((c) => c.entry)];
   const areaFrom = (sq: Square): Option | undefined => {
     const at: Unit = { ...me, x: sq[0], y: sq[1] };
     const n = footprint(me.size), cx = sq[0] + n / 2, cy = sq[1] + n / 2;
@@ -383,6 +447,10 @@ export function planTurn(input: TurnInput): TurnPlan {
         const hold = holdBack(e);
         if (hold < 1) notes.push(hold === 0 ? `Holds back ${e.name}: the party is struggling (leniency ${leniency}).` : `${e.name} counts for less while the party struggles (leniency ${leniency}).`);
         v *= hold;
+        const spell = castOf(e.name);
+        // an area spell on one enemy wastes it: it waits for a crowd (our rule)
+        if (spell && hit.filter((u) => u.side !== me.side).length < 2) { v *= 0.5; notes.push(`${e.name} would catch only one enemy: it counts half, better kept for a crowd.`); }
+        if (spell) { v -= spellCost(spell); if (spell.slot || spell.pool) notes.push(`${e.name}${spell.slot ? ` uses a level ${spell.slot} slot` : " uses a daily casting"} (counts as ${spellCost(spell)} damage).`); }
         const foes = hit.filter((u) => u.side !== me.side), friends = hit.filter((u) => u.side === me.side);
         if (!best || v > best.score) {
           best = {
@@ -406,7 +474,9 @@ export function planTurn(input: TurnInput): TurnPlan {
     const hits = o.area ? o.area.targets.map((t) => ({ t, v: 1 })) : o.attacks.map((a) => ({ t: a.target, v: a.expected }));
     const all = hits.reduce((t, h) => t + h.v, 0) || 1;
     const share = (ok: (u: Unit) => boolean) => hits.filter((h) => { const u = units.find((x) => x.uid === h.t); return !!u && ok(u); }).reduce((t, h) => t + h.v, 0) / all;
-    return { focus: share((u) => u.hp <= u.maxHp / 2), backline: share((u) => !!u.back), area: o.kind === "area" ? 1 : 0 };
+    const used = [...new Set([...o.attacks.map((a) => a.entry), ...(o.area ? [o.area.entry] : [])])].map(castOf).filter((c): c is SpellCast => !!c);
+    const spell = used.reduce((t, c) => t + (c.slot ? c.slot / 3 : c.pool ? 1 : 0), 0);
+    return { focus: share((u) => u.hp <= u.maxHp / 2), backline: share((u) => !!u.back), area: o.kind === "area" ? 1 : 0, ...(spell ? { spell } : {}) };
   };
   // an archer keeps behind its allies who fight in melee: the front is the closest one of them stands to the enemy
   const screens = allies.filter((a) => up(a) && !a.incapacitated && !a.back && hostiles.some(up));
@@ -428,7 +498,10 @@ export function planTurn(input: TurnInput): TurnPlan {
     const o = areaEntries.length ? areaFrom(s.sq) : undefined;
     if (o && o.score > 0) options.push({ s, o });
   }
-  const total = (x: { s: Spot; o: Option }) => x.o.score + place(x.s) + learnedValue(tactics, optionFeatures(x.o));
+  const total = (x: { s: Spot; o: Option }) => {
+    const f = optionFeatures(x.o);
+    return (x.o.score > 0 ? x.o.score * spellFactor(tactics, f) : x.o.score) + place(x.s) + learnedValue(tactics, f);
+  };
   const untaught = (x: { s: Spot; o: Option }) => x.o.score + basePlace(x.s);
   options.sort((a, b) => total(b) - total(a));
   const featuresOf = (x: { s: Spot; o: Option }): Features => ({ ...spotFeatures(x.s), ...optionFeatures(x.o) });
